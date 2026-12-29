@@ -8,6 +8,8 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <vector>
+#include <cstdio>
+#include <utility>
 #include <cfloat>
 
 namespace {
@@ -32,14 +34,13 @@ struct App {
         }
         AAsset_close(asset);return n&&off==n;
     }
-    GLuint texture(const unsigned char* pixels,bool wall=false){
+    GLuint texture(const unsigned char* pixels,int width=starflow::W,int height=starflow::H,bool wall=false){
         GLuint name=0;glGenTextures(1,&name);glBindTexture(GL_TEXTURE_2D,name);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D,0,wall?GL_RGB8:GL_RGBA8,wall?starflow::WallW:starflow::W,
-                     wall?starflow::WallH:starflow::H,0,wall?GL_RGB:GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        glTexImage2D(GL_TEXTURE_2D,0,wall?GL_RGB8:GL_RGBA8,width,height,0,wall?GL_RGB:GL_RGBA,GL_UNSIGNED_BYTE,pixels);
         glBindTexture(GL_TEXTURE_2D,0);return name;
     }
     bool init(){
@@ -62,7 +63,7 @@ struct App {
         platform=ImGui_ImplAndroid_Init(sys->window);
         renderer=ImGui_ImplOpenGL3_Init("#version 300 es");
         if(!platform||!renderer||!load("flow.otf",font))return false;
-        ImFontConfig fontCfg;fontCfg.FontDataOwnedByAtlas=false;
+        ImFontConfig fontCfg=starflow::TextConfig();
         resources.font=io.Fonts->AddFontFromMemoryTTF(font.data(),(int)font.size(),28.f,&fontCfg);
         if(!resources.font)return false;
         std::vector<unsigned char> image;
@@ -71,10 +72,30 @@ struct App {
         starflow::MakeViolet(image.data(),image.data());
         resources.violet=texture(image.data());
         if(!load("backdrop.rgb",image)||image.size()!=starflow::WallBytes)return false;
-        resources.wall=texture(image.data(),true);
+        resources.wall=texture(image.data(),starflow::WallW,starflow::WallH,true);
         if(!load("current.bin",image)||!resources.LoadCurrent(image.data(),(int)image.size()))return false;
-        if(!resources.blue||!resources.violet||!resources.wall||glGetError()!=GL_NO_ERROR)return false;
-        state.enter=0;ready=true;return true;
+        if(!load("ornaments.rgba",image)||image.size()!=starflow::AtlasBytes)return false;
+        resources.marks=texture(image.data(),starflow::AtlasW,starflow::AtlasH);
+        for(int i=0;i<starflow::OilSheets;++i){
+            char path[32];std::snprintf(path,sizeof(path),"oil%d.rgba",i);
+            if(!load(path,image)||image.size()!=starflow::Bytes)return false;
+            resources.oils[i]=texture(image.data());
+            if(!resources.oils[i]||glGetError()!=GL_NO_ERROR)return false;
+        }
+        std::vector<unsigned char> field;
+        if(!load("advection.bin",field)||!resources.LoadField(std::move(field),image.data()))return false;
+        if(!load("glass.bin",resources.glass)||resources.glass.size()!=starflow::Mx*starflow::My)return false;
+        if(!load("edge.bin",resources.edge)||resources.edge.size()!=starflow::EdgeBytes)return false;
+        if(!load("glyphs.rgba",image)||image.size()!=starflow::GlyphBytes)return false;
+        resources.glyphs=texture(image.data(),starflow::InkWidth,starflow::InkHeight);
+        if(!load("bloom.rgba",image)||image.size()!=starflow::BloomBytes)return false;
+        resources.bloom=texture(image.data(),starflow::BloomW,starflow::BloomH);
+        std::vector<unsigned char> camera;
+        if(!load("damped.bin",camera)||!load("petals.bin",image)||!resources.LoadRig(image,camera))return false;
+        if(!load("anchors.bin",image)||!resources.LoadAnchors(std::move(image)))return false;
+        if(!resources.glyphs||!resources.bloom)return false;
+        if(!resources.marks||!resources.blue||!resources.violet||!resources.wall||glGetError()!=GL_NO_ERROR)return false;
+        if(!state.initialized)state.enter=0;ready=true;return true;
     }
     void release(){
         ready=false;primary=-1;state.Cancel();
@@ -84,8 +105,11 @@ struct App {
         if(ImGui::GetCurrentContext())ImGui::DestroyContext();
         font.clear();
         if(display!=EGL_NO_DISPLAY){
-            GLuint textures[]={(GLuint)resources.blue,(GLuint)resources.violet,(GLuint)resources.wall};
-            if(eglGetCurrentContext()!=EGL_NO_CONTEXT)glDeleteTextures(3,textures);
+            GLuint textures[]={(GLuint)resources.blue,(GLuint)resources.violet,(GLuint)resources.wall,(GLuint)resources.marks,(GLuint)resources.bloom,(GLuint)resources.glyphs};
+            if(eglGetCurrentContext()!=EGL_NO_CONTEXT){
+                glDeleteTextures(6,textures);
+                for(auto tex:resources.oils){GLuint n=GLuint(tex);glDeleteTextures(1,&n);}
+            }
             eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
             if(surface)eglDestroySurface(display,surface);
             if(context)eglDestroyContext(display,context);

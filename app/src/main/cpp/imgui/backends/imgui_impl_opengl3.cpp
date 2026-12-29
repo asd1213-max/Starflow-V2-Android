@@ -919,7 +919,9 @@ bool    ImGui_ImplOpenGL3_CreateDeviceObjects()
         "}\n";
 
     const GLchar* fragment_shader_glsl_300_es =
-        "precision mediump float;\n"
+        // Starflow: match the vertex stage. Half precision can move a sample
+        // by a texel near the far edge of a 2040-wide type atlas.
+        "precision highp float;\n"
         "uniform sampler2D Texture;\n"
         "in vec2 Frag_UV;\n"
         "in vec4 Frag_Color;\n"

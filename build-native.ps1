@@ -35,10 +35,17 @@ foreach($abi in $targets.Keys){
 [xml]$manifest=Get-Content "$main/AndroidManifest.xml" -Raw -Encoding utf8
 $manifest.DocumentElement.SetAttribute('package','studio.starflow.panel')
 $manifest.Save("$out/AndroidManifest.xml")
-& "$Tools/aapt2.exe" compile --dir "$main/res" -o "$out/compiled.zip"
-Assert-Step 'Compile resources'
-& "$Tools/aapt2.exe" link -I $PlatformResources --manifest "$out/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code 2 --version-name 2.0 -A "$main/assets" -o "$out/unsigned.apk" "$out/compiled.zip"
-Assert-Step 'Link resources'
+# Some Windows AAPT2 builds fail to enumerate absolute directories
+# across drives. Keep tool paths absolute but resource operands relative.
+$aapt=(Resolve-Path -LiteralPath "$Tools\aapt2.exe").Path
+$platform=(Resolve-Path -LiteralPath $PlatformResources).Path
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    & $aapt compile --dir 'app\src\main\res' -o 'build-native\compiled.zip'
+    Assert-Step 'Compile resources'
+    & $aapt link -I $platform --manifest 'build-native\AndroidManifest.xml' --min-sdk-version 26 --target-sdk-version 35 --version-code 9 --version-name 9.0 -A 'app\src\main\assets' -o 'build-native\unsigned.apk' 'build-native\compiled.zip'
+    Assert-Step 'Link resources'
+} finally { Pop-Location }
 $zip=[System.IO.Compression.ZipFile]::Open("$out/unsigned.apk",[System.IO.Compression.ZipArchiveMode]::Update)
 try{
     foreach($abi in $targets.Keys){

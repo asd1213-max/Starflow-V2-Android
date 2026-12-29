@@ -1,4 +1,4 @@
-"""Optional reference-specific art baker for Starflow V2.
+"""Standard pigment and velocity field pass. Use rebuild_art.py for a complete V5 export.
 Requires the user-supplied 33.25 s, 1280x720 clip. Do not use a re-encoded copy.
 Not run by either Android build. Requires numpy, opencv-python-headless, Pillow
 and ffmpeg. The input is read-only; no audio is decoded or retained.
@@ -97,12 +97,57 @@ def bake():
     alpha=blur(alpha,.68)
     # Layer from the empty panel transition supplies the painting behind the grid.
     empty=png(38)
-    plate=blend(a,empty,box(555,281,152,155,3))
+    plate=blend(a,empty,box(554,277,157,164,2))
     # Selected nav halo is a separate moving ornament. Inactive icon positions come from
     # another instant when the fifth item was selected.
     idle=png(34)
     plate=blend(plate,idle,blur((disc(307,264,30,34)<1).astype('f'),1.6))
     nav=[(307,265),(297,309),(294,353),(296,397),(307,441)]
+    # Separate small ornaments. Extract the paint rather than rectangular
+    # screenshots; the menu, words, switches and painting are independent.
+    atlas=np.zeros((256,256,4),'u1')
+    def tile(xx,yy,im,alpha):
+        h,w=im.shape[:2]
+        atlas[yy:yy+h,xx:xx+w]=np.dstack([byte(im),byte(255*sat(alpha))])
+    def patchAt(pic,x,y,w,h):
+        return pic[y-h//2:y+h//2,x-w//2:x+w//2].copy()
+    # The gold selection ring can travel over all five positions. Difference
+    # keying removes the crescent underneath; keep the hole fully transparent.
+    ref=patchAt(a,307,265,64,64)
+    ground=patchAt(idle,307,265,64,64)
+    yy,xx=np.mgrid[-32:32,-32:32].astype('f')+.5
+    radius=np.hypot(xx,yy)
+    warm=sat((ref[:,:,0]-ref[:,:,2]+22)/65)
+    opaque=sat((ref[:,:,0]-ground[:,:,0]-8)/65)*sat((radius-9)/4)*sat((28-radius)/5)*warm
+    tile(0,0,ref,blur(opaque,.32))
+    # Off and on paint, in a transparent 44 x 24 cell. Mid-states are drawn
+    # dynamically as a sliding knob; these endpoints retain the tiny bristles.
+    for j,(x,y) in enumerate([(833,296),(978,296)]):
+        paint=patchAt(a,x,y,44,24)
+        lumin=gray(paint)
+        edge=np.maximum(sat((lumin-24)/24),sat((paint[:,:,2]-69)/35))
+        yy,xx=np.mgrid[-12:12,-22:22].astype('f')+.5
+        gate=sat((10-np.hypot(np.maximum(abs(xx)-11,0),yy))/2)
+        core=sat((6.3-np.hypot(np.maximum(abs(xx)-9,0),yy))/1.8)
+        tile(68+j*48,0,paint,blur(np.maximum(gate*edge,core),.45))
+    def glyph(src,x,y,w,h,u,v):
+        patch=patchAt(src,x,y,w,h)
+        # Estimate and subtract the local dark backing to isolate the ink.
+        ink=patch.min(2)
+        under=cv.morphologyEx(ink,cv.MORPH_OPEN,np.ones((5,5),'u1'))
+        alpha=sat((ink-np.minimum(under,43)-4)/158)
+        tile(u,v,np.ones_like(patch)*255,alpha)
+    for i,(x,y) in enumerate(nav):
+        glyph(idle if not i else a,x,y,20,20,2+24*i,68)
+    for i,x in enumerate([885,917,949,981]):
+        glyph(a,x,236,20,20,2+24*i,92)
+    glyph(a,723,297,16,16,132,68)
+    # Make the painted slider rail and moving thumb two separate ornaments.
+    for j,(x,y) in enumerate([(833,296),(978,296)]):
+        knob=patchAt(a,x+(-9 if not j else 9),y,18,18)
+        yy,xx=np.mgrid[-9:9,-9:9].astype('f')+.5
+        tile(160+j*22,0,knob,sat((7.6-np.hypot(xx,yy))/1.9))
+
     mask=sum((disc(x,y,12.5,12)<1) for x,y in nav)
     # Header icons, tiny pointer dot, the scrollbar and residual artwork-independent UI.
     mask=mask+box(875,225,118,25)+box(998,282,19,79)+box(907,307,32,20)
@@ -119,13 +164,13 @@ def bake():
     co=blend(co,navy,blur(hole.clip(0,1),3))
     gate=sat((Y-272)/9)*sat((449-Y)/13)*sat((X-648)/30)*sat((1020-X)/15)
     plate=blend(plate,co,gate)
-    plate=blend(plate,navy,wash*sat((1032-X)/30)*(.61+.39*sat((698-X)/105)))
+    plate=blend(plate,navy,wash*sat((1032-X)/30)*(.36+.12*sat((698-X)/105)))
     # Fade under the first text column to roughly match the observed contrast.
     zone=sat((X-531)/58)*sat((Y-277)/12)*sat((434-Y)/15)*sat((720-X)/60)
-    plate=blend(plate,navy,zone*.31)
+    plate=blend(plate,navy,zone*.065)
     plate=blend(plate,navy,box(655,439,322,23,5)*.86)
     # Denoise/Tiny unsharp mask to restore bristle edges lost to the source encode.
-    plate=plate+.52*(plate-blur(plate,1.1))
+    plate=plate+.43*(plate-blur(plate,1.1))
     plate=byte(plate)
     al=byte(alpha*255)
     # Color bleed along transparent margins prevents dark fringes with bilinear sampling.
@@ -136,7 +181,57 @@ def bake():
      tmp[grow]=byte(p[grow]/w[grow,None]);valid|=grow
     tmp[al<110]=tmp[al<110]*valid[al<110,None]
     canvas=np.dstack([tmp,al])
-    rgba=cv.resize(crop(canvas),(1800,900),interpolation=cv.INTER_CUBIC)
+    # Four independent paint samples within one atlas. Only the flowing
+    # material changes between tiles, never the letters, buttons or stars.
+    # The UV mesh moves continuously across phase boundaries (no flipbook).
+    panel=crop(canvas).copy()
+    # Approximate additive exposure in straight-alpha ImGui, independent of
+    # the controls. Keep the original blue hue at the top of the light ramp.
+    hi=cv.resize(panel.astype('f'),(225,112),interpolation=cv.INTER_AREA)
+    mx=hi[:,:,:3].max(2)
+    rgb=hi[:,:,:3]*(255/np.maximum(1,mx))[:,:,None]
+    weight=sat(.17*mx/np.maximum(1,255-mx))
+    tile(0,128,rgb,weight*hi[:,:,3]/255)
+    # Separate one painted star tip for the rotating launch gesture. Two
+    # independently registered frames provide the foreground and backdrop.
+    cap=cv.VideoCapture(str(source))
+    for _ in range(176):assert cap.grab()
+    clean=cap.read()[1][:,:,::-1].copy()
+    for _ in range(9):ok,seed=cap.read()
+    cap.release();assert ok
+    seed=seed[:,:,::-1]
+    cropStar=lambda image:image[301:397,609:705].astype('f')
+    gold,under=cropStar(seed),cropStar(clean)
+    yy,xx=np.mgrid[-48:48,-48:48].astype('f')+.5
+    key=sat((gold[:,:,0]-under[:,:,0]-6)/150)
+    key=np.maximum(key,sat((gold[:,:,1]-under[:,:,1]-8)/145))
+    key*=sat((47-np.hypot(xx,yy))/5)
+    key=blur(key,.59)
+    ink=under+(gold-under)/np.maximum(key[:,:,None],.09)
+    tile(160,30,ink,key)
+    atlas.tofile(assets/'ornaments.rgba')
+    guard=np.maximum.reduce([box(554,279,464,170),box(873,222,124,31),box(235,140,110,412)])
+    guard=blur(cv.dilate(guard,np.ones((7,7),'u1')),3.3)
+    guard=np.maximum(guard,box(657,439,310,22,4))
+    area=(1-crop(guard))*sat((crop(alpha)-.50)/.48)
+    ay,ax=np.mgrid[130:580,225:1125]
+    for sx,sy,rr in [(459,251,24),(501,367,26),(408,339,18),(603,250,24),(578,222,10)]:
+        area*=sat((np.hypot(ax-sx,ay-sy)-rr)/9)
+    tiles=[panel]
+    src=cv.VideoCapture(str(source))
+    variants={}
+    for _ in range(486):assert src.grab()
+    for frame in range(486,704):
+        ok=src.grab();assert ok
+        if frame in (492,560,686):
+            raw=src.retrieve()[1][:,:,::-1].astype('f')
+            tex=crop(raw)
+            if frame==686:tex=tex*(.844+.15*sat((tex-145)/90))
+            tex+=.74*(tex-blur(tex,1.13))
+            variants[frame]=np.dstack([byte(blend(panel[:,:,:3].astype('f'),tex,area)),panel[:,:,3]])
+    src.release()
+    tiles.extend(variants[i] for i in [686,492,560])
+    rgba=np.vstack((np.hstack(tiles[:2]),np.hstack(tiles[2:])))
     rgba.tofile(dst/'sky.rgba')
     write("plate.png",rgba)
     write("clean.png",blend(wall,plate,alpha))
@@ -147,7 +242,8 @@ def bake():
 
 
     def calc():
-     cap=cv.VideoCapture(str(source));cap.set(cv.CAP_PROP_POS_FRAMES,669)
+     cap=cv.VideoCapture(str(source))
+     for _ in range(669):assert cap.grab()
      V=[]
      for i in range(669,722):
       ok,fr=cap.read();assert ok
@@ -196,12 +292,13 @@ def bake():
     coast=sat((X-322)/71)*sat((651-X)/60)*sat((Y-345)/36)*sat((421-Y)/25)
     f=channel(f,.46*coast,7,-2)
     # Compensate motion attenuation after the two moving textures are composited.
-    gain=1+.10*topw+.25*basew+.08*right+.045*wisps-.18*s
+    gain=1+.095*topw+.24*basew-.072*right+.05*wisps-.17*s
     field=cv.GaussianBlur((f*gain[...,None]).astype('f'),(0,0),3.5)
     power=np.maximum.reduce([topw,basew,right,wisps,s,coast,sat((np.linalg.norm(V,axis=2)-1.6)/7)])
     power*=sat((M-.07)/.85)*sat((X-337)/42)
     for x,y,rad in [(459,251,19),(500,367,21),(492,215,9),(408,339,12),(578,222,10),(525,203,5),(382,313,5),(494,301,5),(599,251,19)]:
      power*=sat((np.hypot(X-x,Y-y)-rad*.65)/(.75*rad))
+    power=np.maximum(power,.46*sat((343-X)/18)*sat((M-.05)/.83)*sat((np.linalg.norm(V,axis=2)-1.1)/5))
     power=cv.GaussianBlur(power.astype('f'),(0,0),1.8)*sat((np.linalg.norm(field,axis=2)-.6)/1.8)
     # Integrate forward/backward along curved streamlines. Nine samples per
     # vertex, delta UV units = 1/3 pixel. Runtime interpolation is backend neutral.
