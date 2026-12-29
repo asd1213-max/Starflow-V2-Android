@@ -4,7 +4,7 @@
 >
 > V9 重点：**手机横屏清晰度**。47 个英文标签与图标按轮廓重排/重绘，中文和扩展页文字按实际屏幕尺寸光栅化，壁纸、星章、油彩与暮紫画材离线分层处理至 1920×1080。
 
-![Starflow V9 预览](https://raw.githubusercontent.com/qiuye1314/Starflow-V2-Android/main/docs/Starflow-V9.png)
+![Starflow V9 预览](https://raw.githubusercontent.com/qiuye1314/Starflow-V2-Android/v9.0/docs/Starflow-V9.png)
 
 ## 🎯 本版要点
 
@@ -18,7 +18,7 @@
 | 权限 | 无联网、存储、Root 或跨应用悬浮窗权限 |
 | 构建 | NDK 直编（`build-native.ps1`）；可选 Gradle 工程 |
 
-![V8 与 V9 清晰度对照](https://raw.githubusercontent.com/qiuye1314/Starflow-V2-Android/main/docs/Starflow-V9-Compare.png)
+![V8 与 V9 清晰度对照](https://raw.githubusercontent.com/qiuye1314/Starflow-V2-Android/v9.0/docs/Starflow-V9-Compare.png)
 
 ## 📦 下载与构建
 
