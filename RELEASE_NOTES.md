@@ -20,6 +20,12 @@
 
 ![V8 与 V9 清晰度对照](https://raw.githubusercontent.com/qiuye1314/Starflow-V2-Android/v9.0/docs/Starflow-V9-Compare.png)
 
+## 📱 已编译 APK（测试观看）
+
+Release 附件中的 `Starflow-V9.apk` 为已编译版本（arm64-v8a / x86_64，测试用 DEMO 签名），安装后可直接测试观看，无需自行编译。
+
+源码包 `Starflow-V9-Android.zip` 仍单独提供；自行编译的 APK 若签名不同，可能无法覆盖安装已装的测试版，必要时先卸载同包名应用。
+
 ## 📦 下载与构建
 
 下载本 Release 的 `Starflow-V9-Android.zip`，解压后进入含 `settings.gradle` 的目录：
