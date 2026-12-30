@@ -30,6 +30,37 @@
 - 本阶段未改动任何 C++ 绘制代码、ImGui/OpenGL ES 管线、assets 素材与 UI 交互，主界面保持上游原样。
 - `local.properties`、`build/`、`.cxx/` 等属本机/构建产物，已被 `.gitignore` 忽略，不入库。
 
+阶段②（抽离渲染核心 + JNI 桥 + UiState/事件队列 + 假数据驱动总览）：
+
+| 文件 | 类型 | 改动内容与原因 |
+|---|---|---|
+| `app/src/main/cpp/starflow.cpp` → `app/src/main/cpp/starflow/starflow.cpp` | 移动（`git mv`） | 上游绘制核心归入 `starflow/`，与新增代码分目录 |
+| `app/src/main/cpp/starflow.h` → `app/src/main/cpp/starflow/starflow.h` | 移动（`git mv`） | 同上 |
+| `app/src/main/cpp/imgui/` → `app/src/main/cpp/starflow/imgui/` | 移动（`git mv`） | 上游 ImGui 原样归入 `starflow/`，文件内容未改 |
+| `app/src/main/cpp/starflow/starflow.h` | 上游文件修改 | `Draw` 增加可选 `UiState*` 与事件回调参数（默认空，保持上游行为）；新增回调类型定义 |
+| `app/src/main/cpp/starflow/starflow.cpp` | 上游文件修改 | 总览页在 `ui != nullptr` 时改为账号卡片网格（`paintAccounts`）；点击卡片/切页/顶栏/设置/滑条通过事件回调上报；其余绘制代码与参数默认路径不变 |
+| `app/src/main/cpp/main.cpp` | 上游文件重写 | 改为 NativeActivity 薄宿主：只处理生命周期与输入转换，渲染/EGL/ImGui/资源交给 `quota::RenderCore` |
+| `app/src/main/cpp/CMakeLists.txt` | 上游文件修改 | 加入新增源文件与 `cpp/`、`starflow/` 等 include 目录；库名仍为 `starflow` |
+| `build-native.ps1` | 上游文件修改 | 同步新目录结构与新增源文件；包名/版本读取 `gradle.properties`（阶段①改动） |
+| `app/src/main/cpp/platform/touch_event.h` | 新增 | 平台无关触摸事件结构 |
+| `app/src/main/cpp/platform/render_core.h/.cpp` | 新增 | 抽离的渲染核心：`init/resize/onTouch/renderFrame/destroy` |
+| `app/src/main/cpp/ui_state/ui_state.h` | 新增 | `UiState`/`UiAccount`/`UiEvent` 等结构 |
+| `app/src/main/cpp/ui_state/ui_state_store.h` | 新增 | 线程安全 UiState 快照存储 |
+| `app/src/main/cpp/ui_state/event_queue.h` | 新增 | 线程安全事件队列 |
+| `app/src/main/cpp/ui_state/app_state.h` | 新增 | 进程级 UiState/事件队列单例 |
+| `app/src/main/cpp/ui_state/ui_state_json.h/.cpp` | 新增 | UiState/事件 JSON 解析与序列化 |
+| `app/src/main/cpp/ui_state/fake_ui_state.h/.cpp` | 新增 | 阶段②临时假数据（阶段④前替换） |
+| `app/src/main/cpp/bridge/jni_bridge.cpp` | 新增 | JNI 导出 `nativeSetUiState` / `nativePollEvents` |
+| `tests/native/ui_state_json_test.cpp` | 新增 | 主机侧 JSON 往返/存储/队列单测 |
+| `tests/native/run_native_tests.sh` | 新增 | 主机侧单测运行脚本 |
+| `docs/ARCHITECTURE.md` | 新增 | 分层、RenderCore 接口、JNI 协议、线程模型、阶段②现状与 TODO |
+| `docs/CHANGELOG.md` | 新增 | 阶段①/②变更记录 |
+
+说明：
+
+- 阶段②未改动 `starflow/imgui/` 下任何文件内容（仅随目录移动），未删减/替换 assets 素材。
+- 阶段②实际只有第 1 个内容页（总览）接入了 `UiState`；上游实际是 4 个内容页 + 第 5 个导航项为缩放按钮，与需求文档的 5 页面假设不同，剩余映射留到阶段④/⑥并在 `docs/ARCHITECTURE.md` 记录。
+
 ## 后续阶段填写规则
 
 每阶段结束时：

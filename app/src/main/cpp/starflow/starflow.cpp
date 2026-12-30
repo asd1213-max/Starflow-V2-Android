@@ -1,4 +1,5 @@
 #include "starflow.h"
+#include "ui_state/ui_state.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -325,14 +326,41 @@ void action(State&s,int id){
     if(id==70)o.fixed=!o.fixed;
     if(id==73){o=Options{};s.dx=s.dy=0;s.page=0;s.fade=0;}
 }
-void paintPage(Panel&b,State&s){
+// 我方新增：总览页账号卡片网格，数据来自 Kotlin 推送的 UiState（阶段②为假数据）。
+void paintAccounts(Panel&b,State&s,const quota::UiState& ui){
+    const Options&o=s.opt;
+    int label=o.on[Contrast]?0xffffff:0xdde5ee;
+    const int count=std::min<int>(static_cast<int>(ui.accounts.size()),EffectCount);
+    if(count==0){
+        b.text(GridX+12,GridY+16,o.english?"No accounts yet":"\xe6\x9a\x82\xe6\x97\xa0\xe8\xb4\xa6\xe5\x8f\xb7",
+               18,label,.85f);
+        return;
+    }
+    constexpr int statusColor[4]={0x5fe3c2,0xffb84d,0xff6b8a,0x8a94a6};
+    for(int i=0;i<count;i++){
+        const quota::UiAccount& acc=ui.accounts[i];
+        float x=GridX+(i%3)*ColW,y=GridY+(i/3)*RowH;
+        int id=30+i;
+        if(s.held==id)b.box(x+1,y+1,143,30,0xfce599,.14f,10);
+        int col=statusColor[std::clamp(acc.status,0,3)];
+        halo(b.d,b.p(x+11,y+16),b.scale*8,col,.28f*b.alpha);
+        b.dot(x+11,y+16,3.3f,col);
+        b.text(x+21,y+10,acc.platform.c_str(),13,label,.94f,0,72);
+        if(!acc.alias.empty())b.text(x+139,y+10,acc.alias.c_str(),10,0xa9bdd8,.9f,1,42);
+        b.text(x+21,y+23,acc.primaryValue.c_str(),14,0xffdf99,1,0,76);
+        if(!acc.secondaryValue.empty())b.text(x+139,y+23,acc.secondaryValue.c_str(),10,0xa9bdd8,.85f,1,38);
+    }
+}
+void paintPage(Panel&b,State&s,const quota::UiState* ui){
     Options&o=s.opt;
     const auto tr=[&](Label l){return o.english?l.en:l.cn;};
     int label=o.on[Contrast]?0xffffff:0xdde5ee;
     auto row=[&](float x,float y,float w,int id){
         if(s.held==id)b.box(x,y-14,w,28,0xfce599,.14f,12);
     };
-    if(s.page==0)for(int i=0;i<EffectCount;i++){
+    if(s.page==0&&ui){
+        paintAccounts(b,s,*ui);
+    } else if(s.page==0)for(int i=0;i<EffectCount;i++){
         float x=GridX+(i%3)*ColW,y=GridY+16+(i/3)*RowH,t=s.pos[i];
         row(x+1,y,143,30+i);
         // Small metallic signet at the head of each label.
@@ -382,11 +410,15 @@ void MakeViolet(const unsigned char* p,unsigned char* dst){
         dst[i+2]=by(b+cool*(b*.17f+13));dst[i+3]=p[i+3];
     }
 }
-void Draw(State&s,const Resources&res,bool backdrop){
+void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
+          UiEventCallback onEvent,void* user){
     ImGuiIO&io=GetIO();V sz=io.DisplaySize;
     if(sz.x<20||sz.y<20||!res.font)return;
     ImDrawList*d=GetForegroundDrawList();
     Options&o=s.opt;
+    auto emit=[&](quota::UiEventType type,const char* target,double value){
+        if(onEvent)onEvent(user,static_cast<int>(type),target,value);
+    };
     float dt=std::clamp(io.DeltaTime,.0001f,.0667f);
     if(!s.initialized){
         s.initialized=true;s.tab[s.page]=1;
@@ -429,7 +461,33 @@ void Draw(State&s,const Resources&res,bool backdrop){
         s.dy=std::clamp(s.anchor.y+mouse.y-s.press.y,lo.y,hi.y);
     }
     if(IsMouseReleased(0)){
-        if(!s.drag&&s.held>=0&&len(mouse,s.press)<=fit*16)action(s,s.held);
+        if(s.slider>=0){
+            char target[8];std::snprintf(target,sizeof(target),"%d",s.slider);
+            emit(quota::UiEventType::SliderChanged,target,*value(o,s.slider));
+        } else if(!s.drag&&s.held>=0&&len(mouse,s.press)<=fit*16){
+            const int id=s.held;
+            if(ui&&s.page==0&&id>=30&&id<30+EffectCount){
+                // 总览页卡片：点击发出账号选中事件，不再切换原上游的假动效开关。
+                const int index=id-30;
+                if(index<static_cast<int>(ui->accounts.size()))
+                    emit(quota::UiEventType::AccountSelected,ui->accounts[index].id.c_str(),index);
+            } else {
+                int previousPage=s.page;
+                bool previousEnglish=o.english;
+                action(s,id);
+                // 我方新增：把面板操作转成事件交给 Kotlin 业务层（这里不做业务）。
+                if(s.page!=previousPage){
+                    char target[8];std::snprintf(target,sizeof(target),"%d",s.page);
+                    emit(quota::UiEventType::PageChanged,target,s.page);
+                }
+                if(id==20||(id>=60&&id<63))emit(quota::UiEventType::PaletteChanged,nullptr,s.opt.palette);
+                if(id==21||id==71||o.english!=previousEnglish)emit(quota::UiEventType::LanguageChanged,nullptr,s.opt.english?1:0);
+                if(id==22||id==72)emit(quota::UiEventType::PanelCentered,nullptr,0);
+                if(id==23)emit(quota::UiEventType::OverlayHideRequested,nullptr,s.closed?1:0);
+                if(id==70)emit(quota::UiEventType::ToggleChanged,"lockPosition",s.opt.fixed?1:0);
+                if(id==73)emit(quota::UiEventType::ResetRequested,nullptr,0);
+            }
+        }
         s.Cancel();
     }
     bool tilt=valid&&!s.closed&&o.on[Parallax]&&!o.on[Calm]&&(down||io.MouseSource==ImGuiMouseSource_Mouse);
@@ -496,7 +554,7 @@ void Draw(State&s,const Resources&res,bool backdrop){
         }
         b.alpha*=smooth(s.fade);
         b.shift=(1-smooth(s.fade))*9;
-        paintPage(b,s);
+        paintPage(b,s,ui);
     }
     int end=d->VtxBuffer.Size;
     if(fold>0){
@@ -521,6 +579,5 @@ void Draw(State&s,const Resources&res,bool backdrop){
     }
 }
 }
-
 
 

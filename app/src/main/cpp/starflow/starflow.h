@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <vector>
 
+namespace quota { struct UiState; }
 namespace starflow {
 // Coordinates are expressed on the 1280 x 720 reference canvas.
 // The non-rectangular panel occupies a 900 x 450 transparent subrectangle.
@@ -51,5 +52,9 @@ struct Projection {
     ImVec2 inverse(ImVec2 screen) const;
 };
 Projection Layout(const State& state,ImVec2 size);
-void Draw(State& state,const Resources& resources,bool backdrop=true);
+// 我方新增：ui 为空时保持上游原样行为；ui 非空时总览页由业务快照驱动。
+// onEvent 由渲染层把用户操作放入事件队列（不直接做业务处理）。
+using UiEventCallback=void(*)(void* user,int type,const char* target,double value);
+void Draw(State& state,const Resources& resources,bool backdrop=true,
+          const quota::UiState* ui=nullptr,UiEventCallback onEvent=nullptr,void* user=nullptr);
 } // namespace starflow

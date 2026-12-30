@@ -1,172 +1,187 @@
-#include "starflow.h"
-#include "imgui_impl_android.h"
-#include "imgui_impl_opengl3.h"
-#include <android_native_app_glue.h>
-#include <android/log.h>
-#include <android/asset_manager.h>
+#include "platform/render_core.h"
+#include "platform/touch_event.h"
+#include "ui_state/app_state.h"
+#include "ui_state/fake_ui_state.h"
+
+#include <android/input.h>
 #include <android/keycodes.h>
+#include <android/log.h>
+#include <android/native_window.h>
+#include <android_native_app_glue.h>
 #include <EGL/egl.h>
-#include <GLES3/gl3.h>
+
+#include <ctime>
 #include <vector>
-#include <cfloat>
 
 namespace {
+
+double nowSeconds() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) / 1e9;
+}
+
+// NativeActivity 薄宿主：只负责 android_app 生命周期与输入转换，
+// 渲染/EGL/ImGui/资源全部交给 quota::RenderCore（悬浮窗路径复用同一实现）。
 struct App {
-    android_app* sys=nullptr;
-    EGLDisplay display=EGL_NO_DISPLAY;
-    EGLSurface surface=EGL_NO_SURFACE;
-    EGLContext context=EGL_NO_CONTEXT;
-    bool ready=false, focused=false, resumed=false, platform=false, renderer=false;
-    int primary=-1;
-    starflow::Resources resources;
-    starflow::State state;
-    std::vector<unsigned char> font;
-    bool load(const char* name,std::vector<unsigned char>& out){
-        AAsset* asset=AAssetManager_open(sys->activity->assetManager,name,AASSET_MODE_STREAMING);
-        if(!asset)return false;
-        size_t n=AAsset_getLength(asset),off=0;out.resize(n);
-        while(off<n){
-            int count=AAsset_read(asset,out.data()+off,n-off);
-            if(count<=0)break;
-            off+=count;
-        }
-        AAsset_close(asset);return n&&off==n;
+    android_app* sys = nullptr;
+    quota::RenderCore renderer{quota::AppState::instance().uiState, quota::AppState::instance().events};
+    bool focused = false;
+    bool resumed = false;
+    double lastFrame = 0;
+
+    void cancelInput() {
+        quota::TouchEvent event;
+        event.action = quota::TouchAction::Cancel;
+        renderer.onTouch(event);
     }
-    GLuint texture(const unsigned char* pixels,bool wall=false){
-        GLuint name=0;glGenTextures(1,&name);glBindTexture(GL_TEXTURE_2D,name);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D,0,wall?GL_RGB8:GL_RGBA8,wall?starflow::WallW:starflow::W,
-                     wall?starflow::WallH:starflow::H,0,wall?GL_RGB:GL_RGBA,GL_UNSIGNED_BYTE,pixels);
-        glBindTexture(GL_TEXTURE_2D,0);return name;
+
+    void resize() {
+        if (!sys->window || !renderer.ready()) return;
+        int width = ANativeWindow_getWidth(sys->window);
+        int height = ANativeWindow_getHeight(sys->window);
+        if (width > 0 && height > 0) renderer.resize(width, height);
     }
-    bool init(){
-        if(ready)return true;
-        display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        if(display==EGL_NO_DISPLAY||!eglInitialize(display,nullptr,nullptr))return false;
-        const EGLint attrs[]={EGL_SURFACE_TYPE,EGL_WINDOW_BIT,EGL_RENDERABLE_TYPE,0x0040,
-          EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_NONE};
-        EGLConfig cfg;EGLint count=0,format=0;
-        if(!eglChooseConfig(display,attrs,&cfg,1,&count)||count<1)return false;
-        if(!eglGetConfigAttrib(display,cfg,EGL_NATIVE_VISUAL_ID,&format))return false;
-        ANativeWindow_setBuffersGeometry(sys->window,0,0,format);
-        const EGLint ca[]={EGL_CONTEXT_CLIENT_VERSION,3,EGL_NONE};
-        context=eglCreateContext(display,cfg,EGL_NO_CONTEXT,ca);
-        surface=eglCreateWindowSurface(display,cfg,sys->window,nullptr);
-        if(!context||!surface||!eglMakeCurrent(display,surface,surface,context))return false;
-        eglSwapInterval(display,1);
-        IMGUI_CHECKVERSION();ImGui::CreateContext();
-        auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.LogFilename=nullptr;
-        platform=ImGui_ImplAndroid_Init(sys->window);
-        renderer=ImGui_ImplOpenGL3_Init("#version 300 es");
-        if(!platform||!renderer||!load("flow.otf",font))return false;
-        ImFontConfig fontCfg;fontCfg.FontDataOwnedByAtlas=false;
-        resources.font=io.Fonts->AddFontFromMemoryTTF(font.data(),(int)font.size(),28.f,&fontCfg);
-        if(!resources.font)return false;
-        std::vector<unsigned char> image;
-        if(!load("sky.rgba",image)||image.size()!=starflow::Bytes)return false;
-        resources.blue=texture(image.data());
-        starflow::MakeViolet(image.data(),image.data());
-        resources.violet=texture(image.data());
-        if(!load("backdrop.rgb",image)||image.size()!=starflow::WallBytes)return false;
-        resources.wall=texture(image.data(),true);
-        if(!load("current.bin",image)||!resources.LoadCurrent(image.data(),(int)image.size()))return false;
-        if(!resources.blue||!resources.violet||!resources.wall||glGetError()!=GL_NO_ERROR)return false;
-        state.enter=0;ready=true;return true;
+
+    void fail() {
+        __android_log_print(ANDROID_LOG_ERROR, "QuotaFloat", "Surface or resource error (EGL %x)", eglGetError());
+        renderer.destroy();
+        ANativeActivity_finish(sys->activity);
     }
-    void release(){
-        ready=false;primary=-1;state.Cancel();
-        if(renderer)ImGui_ImplOpenGL3_Shutdown();
-        if(platform)ImGui_ImplAndroid_Shutdown();
-        platform=renderer=false;
-        if(ImGui::GetCurrentContext())ImGui::DestroyContext();
-        font.clear();
-        if(display!=EGL_NO_DISPLAY){
-            GLuint textures[]={(GLuint)resources.blue,(GLuint)resources.violet,(GLuint)resources.wall};
-            if(eglGetCurrentContext()!=EGL_NO_CONTEXT)glDeleteTextures(3,textures);
-            eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
-            if(surface)eglDestroySurface(display,surface);
-            if(context)eglDestroyContext(display,context);
-            eglTerminate(display);
-        }
-        resources={};context=EGL_NO_CONTEXT;surface=EGL_NO_SURFACE;display=EGL_NO_DISPLAY;
-    }
-    void cancel(){
-        primary=-1;state.Cancel();
-        if(!ready)return;
-        auto& io=ImGui::GetIO();
-        io.AddMouseButtonEvent(0,false);io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);
-    }
-    bool frame(){
-        ImGui_ImplOpenGL3_NewFrame();ImGui_ImplAndroid_NewFrame();
-        ImVec2 size=ImGui::GetIO().DisplaySize;
-        if(size.x<=0||size.y<=0)return true;
-        ImGui::NewFrame();starflow::Draw(state,resources);ImGui::Render();
-        glViewport(0,0,(int)size.x,(int)size.y);
-        glClearColor(.01f,.02f,.055f,1.f);glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        return eglSwapBuffers(display,surface)==EGL_TRUE;
-    }
-    void fail(){
-        __android_log_print(ANDROID_LOG_ERROR,"Starflow","Surface or resource error (EGL %x)",eglGetError());
-        release();ANativeActivity_finish(sys->activity);
-    }
-    void command(int cmd){
-        switch(cmd){
-        case APP_CMD_INIT_WINDOW: if(sys->window&&!init())fail();break;
-        case APP_CMD_TERM_WINDOW: release();break;
-        case APP_CMD_GAINED_FOCUS: focused=true;break;
-        case APP_CMD_LOST_FOCUS: focused=false;cancel();break;
-        case APP_CMD_RESUME:resumed=true;break;
-        case APP_CMD_PAUSE:resumed=false;cancel();break;
+
+    void command(int cmd) {
+        switch (cmd) {
+        case APP_CMD_INIT_WINDOW:
+            if (sys->window) {
+                if (!renderer.init(sys->window, sys->activity->assetManager)) {
+                    fail();
+                } else {
+                    resize();
+                }
+            }
+            break;
+        case APP_CMD_TERM_WINDOW:
+            renderer.destroy();
+            break;
+        case APP_CMD_GAINED_FOCUS:
+            focused = true;
+            break;
+        case APP_CMD_LOST_FOCUS:
+            focused = false;
+            cancelInput();
+            break;
+        case APP_CMD_RESUME:
+            resumed = true;
+            lastFrame = nowSeconds();
+            break;
+        case APP_CMD_PAUSE:
+            resumed = false;
+            cancelInput();
+            break;
+        case APP_CMD_WINDOW_RESIZED:
+        case APP_CMD_CONTENT_RECT_CHANGED:
+            resize();
+            break;
+        default:
+            break;
         }
     }
-    int32_t input(AInputEvent* e){
-        if(!ready)return 0;
-        if(AInputEvent_getType(e)!=AINPUT_EVENT_TYPE_MOTION){
-            if(AInputEvent_getType(e)==AINPUT_EVENT_TYPE_KEY&&AKeyEvent_getKeyCode(e)==AKEYCODE_BACK)return 0;
-            return ImGui_ImplAndroid_HandleInputEvent(e);
+
+    int32_t input(AInputEvent* event) {
+        if (!renderer.ready()) return 0;
+        const int32_t type = AInputEvent_getType(event);
+        if (type != AINPUT_EVENT_TYPE_MOTION) {
+            // 面板内不直接使用系统键盘/IME；文本输入统一走 Kotlin 原生对话框。
+            // 保留 BACK 键不被消费，交给系统处理。
+            if (type == AINPUT_EVENT_TYPE_KEY && AKeyEvent_getKeyCode(event) == AKEYCODE_BACK) return 0;
+            return 0;
         }
-        if((AInputEvent_getSource(e)&AINPUT_SOURCE_TOUCHSCREEN)!=AINPUT_SOURCE_TOUCHSCREEN)
-            return ImGui_ImplAndroid_HandleInputEvent(e);
-        int raw=AMotionEvent_getAction(e),a=raw&AMOTION_EVENT_ACTION_MASK;
-        if(a==AMOTION_EVENT_ACTION_CANCEL){cancel();return 1;}
-        size_t idx=(raw&AMOTION_EVENT_ACTION_POINTER_INDEX_MASK)>>AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
-        size_t n=AMotionEvent_getPointerCount(e);if(idx>=n)return 1;
-        if(a==AMOTION_EVENT_ACTION_DOWN)primary=AMotionEvent_getPointerId(e,idx);
-        if(a==AMOTION_EVENT_ACTION_MOVE){
-            idx=0;while(idx<n&&AMotionEvent_getPointerId(e,idx)!=primary)++idx;
+        if ((AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) != AINPUT_SOURCE_TOUCHSCREEN) {
+            return 0;
         }
-        if(idx>=n||primary<0||AMotionEvent_getPointerId(e,idx)!=primary)return 1;
-        auto&io=ImGui::GetIO();
-        io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
-        io.AddMousePosEvent(AMotionEvent_getX(e,idx),AMotionEvent_getY(e,idx));
-        if(a==AMOTION_EVENT_ACTION_DOWN)io.AddMouseButtonEvent(0,true);
-        if(a==AMOTION_EVENT_ACTION_UP||a==AMOTION_EVENT_ACTION_POINTER_UP){
-            io.AddMouseButtonEvent(0,false);primary=-1;
+
+        const int raw = AMotionEvent_getAction(event);
+        const int action = raw & AMOTION_EVENT_ACTION_MASK;
+        const size_t index = (raw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+        const size_t count = AMotionEvent_getPointerCount(event);
+        if (index >= count) return 1;
+
+        auto send = [&](quota::TouchAction touchAction, size_t pointerIndex) {
+            quota::TouchEvent touch;
+            touch.action = touchAction;
+            touch.pointerId = AMotionEvent_getPointerId(event, pointerIndex);
+            touch.x = AMotionEvent_getX(event, pointerIndex);
+            touch.y = AMotionEvent_getY(event, pointerIndex);
+            renderer.onTouch(touch);
+        };
+
+        switch (action) {
+        case AMOTION_EVENT_ACTION_DOWN:
+            send(quota::TouchAction::Down, index);
+            break;
+        case AMOTION_EVENT_ACTION_MOVE:
+            // 多指时逐个上报，由 RenderCore 只接受主指针；等价于上游的主指针追踪逻辑。
+            for (size_t i = 0; i < count; ++i) send(quota::TouchAction::Move, i);
+            break;
+        case AMOTION_EVENT_ACTION_POINTER_DOWN:
+            // 非主指针按下：以 Move 上报，RenderCore 会因 pointerId 不匹配而忽略。
+            send(quota::TouchAction::Move, index);
+            break;
+        case AMOTION_EVENT_ACTION_UP:
+        case AMOTION_EVENT_ACTION_POINTER_UP:
+            send(quota::TouchAction::Up, index);
+            break;
+        case AMOTION_EVENT_ACTION_CANCEL:
+            cancelInput();
+            break;
+        default:
+            break;
         }
         return 1;
     }
-    bool running()const{return ready&&resumed&&focused;}
-};
-}
 
-void android_main(android_app* sys){
-    App a;a.sys=sys;sys->userData=&a;
-    sys->onAppCmd=[](android_app* app,int32_t cmd){static_cast<App*>(app->userData)->command(cmd);};
-    sys->onInputEvent=[](android_app* app,AInputEvent* e){return static_cast<App*>(app->userData)->input(e);};
-    while(!sys->destroyRequested){
-        android_poll_source* source=nullptr;
-        int result=ALooper_pollOnce(a.running()?0:-1,nullptr,nullptr,(void**)&source);
-        if(result>=0&&source)source->process(sys,source);
-        if(sys->destroyRequested)break;
-        if(a.running()&&result<0&&!a.frame()){
-            a.release();
-            if(sys->window&&!a.init())a.fail();
+    bool running() const {
+        return renderer.ready() && resumed && focused;
+    }
+};
+
+} // namespace
+
+void android_main(android_app* sys) {
+    App app;
+    app.sys = sys;
+    sys->userData = &app;
+    sys->onAppCmd = [](android_app* state, int32_t cmd) {
+        static_cast<App*>(state->userData)->command(cmd);
+    };
+    sys->onInputEvent = [](android_app* state, AInputEvent* event) {
+        return static_cast<App*>(state->userData)->input(event);
+    };
+
+    // 阶段②临时：Android 侧还没有 Kotlin 业务层推状态时，先注入假数据驱动总览面板。
+    // 阶段③④接入 Kotlin 后，会由 NativeBridge.nativeSetUiState 推送真实状态。
+    quota::seedFakeUiStateIfEmpty();
+    app.lastFrame = nowSeconds();
+
+    while (!sys->destroyRequested) {
+        android_poll_source* source = nullptr;
+        int result = ALooper_pollOnce(app.running() ? 0 : -1, nullptr, nullptr, reinterpret_cast<void**>(&source));
+        if (result >= 0 && source) source->process(sys, source);
+        if (sys->destroyRequested) break;
+        if (app.running() && result < 0) {
+            double now = nowSeconds();
+            float dt = static_cast<float>(now - app.lastFrame);
+            app.lastFrame = now;
+            if (dt <= 0) dt = 1.f / 60.f;
+            if (!app.renderer.renderFrame(dt)) {
+                app.renderer.destroy();
+                if (sys->window && app.renderer.init(sys->window, sys->activity->assetManager)) {
+                    app.resize();
+                } else {
+                    app.fail();
+                }
+            }
         }
     }
-    a.release();
+    app.renderer.destroy();
 }
-

@@ -1,0 +1,60 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace quota {
+
+// 账号状态：总览卡片状态点（正常青绿 / 偏低琥珀 / 告警玫红 / 失效灰）
+enum class AccountStatus : int {
+    Normal = 0,
+    Low = 1,
+    Alert = 2,
+    Invalid = 3,
+};
+
+// 总览页单张账号卡片。字段都是已格式化的展示文本，原生层不做业务计算。
+struct UiAccount {
+    std::string id;
+    std::string platform;
+    std::string alias;
+    std::string primaryValue;
+    std::string secondaryValue;
+    int status = 0; // AccountStatus
+};
+
+// Kotlin 业务层推给原生层的不可变视图快照。
+struct UiState {
+    uint64_t revision = 0;
+    bool refreshing = false;
+    std::string lastRefreshText;
+    std::vector<UiAccount> accounts;
+};
+
+// 原生层 → Kotlin 的事件类型（JSON 中映射为稳定字符串名）。
+enum class UiEventType : int {
+    PageChanged = 0,
+    AccountSelected = 1,
+    RefreshRequested = 2,
+    ToggleChanged = 3,
+    SliderChanged = 4,
+    SearchRequested = 5,
+    CloseRequested = 6,
+    PaletteChanged = 7,
+    LanguageChanged = 8,
+    ResetRequested = 9,
+    SettingsChanged = 10,
+    PanelCentered = 11,
+    OverlayHideRequested = 12,
+};
+
+// 事件负载：type + 可选的控件/账号标识 + 数值 + 文本（后续输入回填预留）。
+struct UiEvent {
+    UiEventType type = UiEventType::PageChanged;
+    std::string target;
+    double value = 0;
+    std::string text;
+};
+
+} // namespace quota
