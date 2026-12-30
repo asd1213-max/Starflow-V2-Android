@@ -457,6 +457,7 @@ const char* eventTypeName(UiEventType type) {
     case UiEventType::SettingsChanged: return "settings_changed";
     case UiEventType::PanelCentered: return "panel_centered";
     case UiEventType::OverlayHideRequested: return "overlay_hide_requested";
+    case UiEventType::AccountManageRequested: return "account_manage_requested";
     }
     return "unknown";
 }

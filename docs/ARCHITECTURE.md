@@ -1,11 +1,12 @@
-# 架构设计（阶段②更新）
+# 架构设计（阶段③更新）
 
 ## 1. 分层
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│ Kotlin 业务层（阶段③起）                                 │
-│ 账号管理 / 加密存储 / 网络 / 平台适配器 / 悬浮窗服务      │
+│ Kotlin 业务层（阶段③已接入）                             │
+│ AppContainer 手动 DI / 账号管理 / Keystore 加密 / Room /  │
+│ Retrofit 网络 / 平台适配器 / 原生对话框（悬浮窗服务阶段⑤） │
 └──────────────────────┬──────────────────────────────────┘
                        │ JNI 桥（JSON 状态快照 ↓ / JSON 事件数组 ↑）
 ┌──────────────────────┴──────────────────────────────────┐
@@ -111,7 +112,7 @@ NativeActivity 宿主（`main.cpp`）仅负责：
 
 ### 4.2 JNI 桥（`bridge/jni_bridge.cpp`）
 
-Kotlin 侧对应类（阶段③创建）：
+Kotlin 侧对应类（`bridge/NativeBridge.kt`，阶段③已创建）：
 
 ```kotlin
 package com.example.quotafloat.bridge
@@ -148,6 +149,7 @@ object NativeBridge {
 | `panel_centered` | 面板位置复位 |
 | `overlay_hide_requested` | 收起/隐藏浮窗，`value` = 是否收起 |
 | `search_requested` / `close_requested` / `settings_changed` | 预留 |
+| `account_manage_requested` | 点击月牙第 5 个导航项，请求打开原生账号管理对话框 |
 
 ### 4.4 线程模型
 
@@ -156,19 +158,41 @@ object NativeBridge {
 - 渲染线程把事件写入 `EventQueue`（互斥锁）；Kotlin 在自己的线程调用 `nativePollEvents()` 取走并回到主线程处理。禁止跨线程直接改 ImGui 状态。
 - 禁止在渲染线程做任何 JNI 回调进 Kotlin；事件只进队列。
 
-## 5. 阶段②的 UI 接入现状
+## 5. 阶段③的 UI 接入现状
 
 - 总览页（第 1 个导航页）由 `UiState.accounts` 驱动：3 列 × 5 行网格，每格显示状态点、平台名、别名、核心数字、次要信息；点击卡片发出 `account_selected`。
-- 上游实际只有 4 个内容页（`page` 0..3），月牙第 5 项是缩放按钮（action id 14），不是需求文档中假设的 5 个页面；阶段②先完成总览页，其余页面映射放到阶段④/⑥，届时再决定第 5 项导航的改造方式。
+- 上游实际只有 4 个内容页（`page` 0..3），月牙第 5 项（action id 14）原来是缩放按钮；阶段③把它改为「账号管理」入口（只发 `account_manage_requested` 事件，不切页），阶段⑥再决定是否扩成完整账号管理页。
 - 其余页面（原动效开关/滑条/配色/设置）暂时保留上游原样，仅把部分操作通过事件回调上报，作为阶段④/⑥替换前的占位。
-- 假数据通过 `main.cpp` 中 `seedFakeUiStateIfEmpty()` 注入（仅当尚无真实状态），阶段③④接入 Kotlin 后删除该调用。
+- 阶段③已移除 `main.cpp` 的假数据注入；`UiState` 由 Kotlin `UiStatePublisher` 从 Room 读取账号后经 JNI 推送。当前总览卡片先显示平台/别名/`--`（灰度状态），额度数字与刷新状态在阶段④接入。
+- 无账号时总览显示 `No accounts yet` 与引导文案；点击月牙最下方图标打开账号管理对话框。账号新增/编辑时通过 DeepSeek 适配器测活（真实 401 已验证），成功后 AES-256-GCM 加密入库。
 - 字体 `flow.otf` 是上游子集字体，只包含原有 UI 用到的少数汉字；新界面若需显示任意中文别名/平台名，阶段④前需增加 CJK 回退字体（不改动/不删减上游素材，新增字体文件即可）。
 
-## 6. 已知 TODO
+## 6. Kotlin 业务层（阶段③）
 
-- 阶段③：创建 Kotlin 业务层骨架与 `NativeBridge`，接入 `nativeSetUiState` / 事件轮询；移除 `seedFakeUiStateIfEmpty`。
-- 阶段④：总览/详情/历史接真实数据；补刷新按钮与刷新中状态、搜索过滤、详情页与历史曲线。
+包名 `com.example.quotafloat`，目录 `app/src/main/java/com/example/quotafloat/`：
+
+| 目录/文件 | 职责 |
+|---|---|
+| `QuotaApp.kt` / `di/AppContainer.kt` | Application 与手动 DI 容器（选择手动 DI：依赖线性、避免 Hilt 注解处理与构建开销）；`QuotaApp.onCreate` 初始化 Room、仓库、注册表、发布器 |
+| `MainActivity.kt` | 继承 `android.app.NativeActivity`，保留原生渲染；100ms 轮询 `NativeBridge.nativePollEvents()` 消费事件；提供 `runAsync` 给对话框做 IO |
+| `bridge/NativeBridge.kt` | `System.loadLibrary("starflow")`；`nativeSetUiState` / `nativePollEvents` 与 C++ 符号一致 |
+| `bridge/UiStatePublisher.kt` | 从 Room 读取账号生成 UiState JSON 推送原生（阶段④补额度快照） |
+| `data/model/` | `ProviderDefinition`、`Account`、`Credential`、`AccountInfo`、`Balance`、`QuotaWindow`、`UsageRecord`、`QuotaSnapshot`、`AppSettings`、密封类 `QuotaError`（每种带中文提示与建议） |
+| `data/provider/QuotaProvider.kt` | 适配器契约 + `ProviderRegistry`；UI/JNI 层不出现 `when(providerId)`；HTTP 错误统一映射 |
+| `data/provider/deepseek/DeepSeekProvider.kt` | DeepSeek 官方 `GET https://api.deepseek.com/user/balance`（Bearer），解析 `is_available` + `balance_infos[]`；已核对官方文档 |
+| `data/network/NetworkClient.kt` | OkHttp/Retrofit + kotlinx.serialization 工厂（超时 15/20s，不做请求日志以免泄露 Key） |
+| `data/db/` | Room 三张表：`accounts`、`quota_snapshots`、`usage_records`；`AccountRepository` 封装加密与排序；schema 导出到 `app/schemas/` 并入库 |
+| `data/security/` | Android Keystore AES-256-GCM（`quotafloat_credentials`），密文与 IV 分列保存；纯函数 `KeyMasking` 生成脱敏指纹 |
+| `data/settings/SettingsRepository.kt` | DataStore Preferences：刷新间隔、告警开关/阈值、语言、配色 |
+| `ui/AccountDialogs.kt` + `res/layout/` | 原生 `AlertDialog`：账号列表（添加/编辑/删除/启停/上移下移）+ 添加/编辑对话框（平台选择、别名、密码型 API Key；测活后保存） |
+
+线程模型补充：`MainActivity` 主线程轮询原生事件队列并操作对话框；对话框的测活/入库通过 `runAsync` 切到 `Dispatchers.IO` 后回主线程；`UiStatePublisher` 在 IO 线程写 `UiStateStore`，渲染线程每帧只读快照。API Key 不进日志、不进 UI 明文、不进备份（`dataExtractionRules` 排除全部数据）；网络仅 HTTPS，`networkSecurityConfig` 禁止明文与用户 CA。
+
+## 7. 已知 TODO
+
+- 阶段④：总览/详情/历史接真实数据；补刷新按钮与刷新中状态、搜索过滤、详情页与历史曲线；把阶段③验证通过的额度快照写入 Room 并展示到卡片。
 - 阶段⑤：悬浮窗服务与 GL 线程托管 `RenderCore`（JNI 创建/销毁实例），处理 `Surface` 生命周期。
 - 阶段⑥：其余平台、告警、设置项与完整页面映射。
 - 阶段⑦：把主机单测接入 Gradle/CI，补 JNI 往返测试与真机验收清单。
 - `build-native.ps1` 已同步新目录结构，但本机为 Linux 无 PowerShell，尚未实际执行验证。
+- 阶段③的账号保存（Keystore 加密 + Room 写入）因缺真实 Key 尚未在模拟器上端到端保存验证；401 测活错误链路已实测。

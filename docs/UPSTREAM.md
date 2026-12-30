@@ -61,6 +61,29 @@
 - 阶段②未改动 `starflow/imgui/` 下任何文件内容（仅随目录移动），未删减/替换 assets 素材。
 - 阶段②实际只有第 1 个内容页（总览）接入了 `UiState`；上游实际是 4 个内容页 + 第 5 个导航项为缩放按钮，与需求文档的 5 页面假设不同，剩余映射留到阶段④/⑥并在 `docs/ARCHITECTURE.md` 记录。
 
+阶段③（Kotlin 业务层 + DeepSeek 适配器 + 账号管理对话框）：
+
+| 文件 | 类型 | 改动内容与原因 |
+|---|---|---|
+| `build.gradle` | 上游文件修改 | 声明 Kotlin 2.2.21、serialization、KSP 2.2.21-2.0.5 插件版本 |
+| `gradle.properties` | 上游文件修改 | 增加 `android.useAndroidX=true`、`kotlin.code.style=official` |
+| `app/build.gradle` | 上游文件修改 | 应用 Kotlin/KSP 插件，Java 17，添加 Room/DataStore/协程/serialization/Retrofit/OkHttp 依赖与测试依赖，配置 `room.schemaLocation` |
+| `app/src/main/AndroidManifest.xml` | 上游文件修改 | 添加 `INTERNET`；`application` 改为 `.QuotaApp`，移除 `hasCode=false`，加 `networkSecurityConfig`/`dataExtractionRules`/`usesCleartextTraffic=false`；Activity 改为 `.MainActivity`（NativeActivity 子类），保留 `lib_name=starflow`、横屏与 configChanges |
+| `app/src/main/cpp/main.cpp` | 上游文件修改 | 移除阶段②假数据 seed 调用与头文件引用；状态改由 Kotlin 推送 |
+| `app/src/main/cpp/starflow/starflow.cpp` | 上游文件修改 | 月牙第 5 项不再切换缩放，改为发 `account_manage_requested` 事件；总览空状态文案与引导 |
+| `app/src/main/cpp/ui_state/ui_state.h` | 上游文件修改 | 新增事件枚举 `AccountManageRequested = 13` |
+| `app/src/main/cpp/ui_state/ui_state_json.cpp` | 上游文件修改 | 事件名映射新增 `account_manage_requested` |
+| `app/src/main/java/com/example/quotafloat/**` | 新增 | Kotlin 业务层：`QuotaApp`、`MainActivity`、`di/AppContainer`、`bridge/NativeBridge`/`UiStatePublisher`、`data/model`、`data/security`、`data/network`、`data/provider`（契约/注册表/DeepSeek）、`data/db`、`data/settings`、`ui/AccountDialogs` |
+| `app/src/main/res/layout/*.xml`、`res/xml/*.xml` | 新增 | 账号编辑器/管理器/行布局；网络安全配置与数据提取排除规则 |
+| `app/src/test/**` | 新增 | DeepSeek 解析单测（成功/401/429/畸形/不可用/测活复用）、KeyMasking 单测、脱敏 fixtures |
+| `app/schemas/.../1.json` | 新增 | Room schema 导出并入库（后续变更需 Migration） |
+| `docs/ARCHITECTURE.md`、`docs/CHANGELOG.md` | 更新 | 阶段③架构/协议/线程模型与变更记录 |
+
+说明：
+
+- 阶段③未改动 `starflow/imgui/` 与 assets 素材；`app/src/main/cpp/ui_state/fake_ui_state.*` 保留供原生单测使用，但应用启动不再注入。
+- `build-native.ps1` 未纳入 Kotlin 构建（Kotlin 业务层通过 Gradle 构建）。
+
 ## 后续阶段填写规则
 
 每阶段结束时：

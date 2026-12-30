@@ -1,7 +1,6 @@
 #include "platform/render_core.h"
 #include "platform/touch_event.h"
 #include "ui_state/app_state.h"
-#include "ui_state/fake_ui_state.h"
 
 #include <android/input.h>
 #include <android/keycodes.h>
@@ -158,9 +157,7 @@ void android_main(android_app* sys) {
         return static_cast<App*>(state->userData)->input(event);
     };
 
-    // 阶段②临时：Android 侧还没有 Kotlin 业务层推状态时，先注入假数据驱动总览面板。
-    // 阶段③④接入 Kotlin 后，会由 NativeBridge.nativeSetUiState 推送真实状态。
-    quota::seedFakeUiStateIfEmpty();
+    // 阶段③起由 Kotlin 业务层通过 NativeBridge.nativeSetUiState 推送状态，不再注入假数据。
     app.lastFrame = nowSeconds();
 
     while (!sys->destroyRequested) {

@@ -316,7 +316,8 @@ int locate(V a,int page,bool closed){
 void action(State&s,int id){
     Options&o=s.opt;
     if(id>=10&&id<14&&s.page!=id-10){s.page=id-10;s.fade=0;}
-    if(id==14){o.zoom=!o.zoom;s.dx=s.dy=0;}
+    // 我方修改：第 5 个导航项改为「账号管理」入口（只发事件，不在原生层做业务）
+    // 不再切换 o.zoom。
     if(id==20)o.palette=(o.palette+1)%3;
     if(id==21||id==71)o.english=!o.english;
     if(id==22||id==72)s.dx=s.dy=0;
@@ -332,8 +333,9 @@ void paintAccounts(Panel&b,State&s,const quota::UiState& ui){
     int label=o.on[Contrast]?0xffffff:0xdde5ee;
     const int count=std::min<int>(static_cast<int>(ui.accounts.size()),EffectCount);
     if(count==0){
-        b.text(GridX+12,GridY+16,o.english?"No accounts yet":"\xe6\x9a\x82\xe6\x97\xa0\xe8\xb4\xa6\xe5\x8f\xb7",
-               18,label,.85f);
+        // 上游 flow.otf 为子集字体，暂用 ASCII 文案避免缺字（阶段④补 CJK 回退字体）。
+        b.text(GridX+12,GridY+16,"No accounts yet",18,label,.85f);
+        b.text(GridX+12,GridY+40,"Tap the bottom nav icon to manage accounts",12,0xa9bdd8,.8f,0,330);
         return;
     }
     constexpr int statusColor[4]={0x5fe3c2,0xffb84d,0xff6b8a,0x8a94a6};
@@ -486,6 +488,7 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
                 if(id==23)emit(quota::UiEventType::OverlayHideRequested,nullptr,s.closed?1:0);
                 if(id==70)emit(quota::UiEventType::ToggleChanged,"lockPosition",s.opt.fixed?1:0);
                 if(id==73)emit(quota::UiEventType::ResetRequested,nullptr,0);
+                if(id==14)emit(quota::UiEventType::AccountManageRequested,nullptr,0);
             }
         }
         s.Cancel();
@@ -579,5 +582,3 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
     }
 }
 }
-
-

@@ -47,6 +47,7 @@ enum class UiEventType : int {
     SettingsChanged = 10,
     PanelCentered = 11,
     OverlayHideRequested = 12,
+    AccountManageRequested = 13,
 };
 
 // 事件负载：type + 可选的控件/账号标识 + 数值 + 文本（后续输入回填预留）。

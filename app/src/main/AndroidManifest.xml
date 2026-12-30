@@ -1,10 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 阶段③新增：联网查询额度；仅允许 HTTPS（见 network_security_config） -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <!-- 我方修改：应用名改为「星额浮窗」（原「星流 · Starflow」），其余保持上游原样 -->
-    <application android:label="星额浮窗" android:icon="@drawable/ic_starflow"
-        android:hasCode="false" android:allowBackup="false"
+    <!-- 阶段③修改：新增 Application（手动 DI 容器）、Kotlin MainActivity 子类（原生对话框/事件轮询）、
+         禁明文流量与凭据备份；移除 hasCode=false 以便运行 Kotlin 代码 -->
+    <application android:name=".QuotaApp" android:label="星额浮窗" android:icon="@drawable/ic_starflow"
+        android:allowBackup="false" android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
         android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
-        <activity android:name="android.app.NativeActivity" android:exported="true"
+        <activity android:name=".MainActivity" android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|keyboardHidden|density|screenLayout">
             <meta-data android:name="android.app.lib_name" android:value="starflow"/>
