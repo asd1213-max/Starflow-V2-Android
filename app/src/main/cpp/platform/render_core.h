@@ -29,6 +29,8 @@ public:
     void onTouch(const TouchEvent& event);
     bool renderFrame(float dt);
     void destroy();
+    // 我方新增：悬浮窗模式 —— 透明背景且不绘制整屏壁纸，窗口只显示星流面板本身
+    void setTransparentBackground(bool transparent);
 
     bool ready() const;
     int width() const;

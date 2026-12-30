@@ -1,24 +1,35 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 阶段③新增：联网查询额度；仅允许 HTTPS（见 network_security_config） -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 阶段⑤新增：悬浮窗、前台服务与通知 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <!-- 我方修改：应用名改为「星额浮窗」（原「星流 · Starflow」），其余保持上游原样 -->
-    <!-- 阶段③修改：新增 Application（手动 DI 容器）、Kotlin MainActivity 子类（原生对话框/事件轮询）、
-         禁明文流量与凭据备份；移除 hasCode=false 以便运行 Kotlin 代码 -->
+    <!-- 阶段③修改：新增 Application（手动 DI 容器）；阶段⑤起 MainActivity 为正常中文 Activity，
+         星流面板仅用于悬浮窗；禁明文流量与凭据备份 -->
     <application android:name=".QuotaApp" android:label="星额浮窗" android:icon="@drawable/ic_starflow"
         android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="false"
-        android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|keyboardHidden|density|screenLayout">
-            <meta-data android:name="android.app.lib_name" android:value="starflow"/>
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <service
+            android:name=".overlay.OverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="AI 平台额度悬浮窗，在其他应用上方显示余额面板" />
+        </service>
     </application>
 </manifest>

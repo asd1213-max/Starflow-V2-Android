@@ -1,0 +1,75 @@
+package com.example.quotafloat.overlay
+
+import android.content.res.AssetManager
+import android.view.Surface
+import com.example.quotafloat.bridge.NativeOverlay
+import java.util.concurrent.ConcurrentLinkedQueue
+
+// 悬浮窗专用 GL 线程：只做渲染与触摸转发，不碰网络/存储/JNI 回调进 Kotlin。
+class OverlayRenderThread(
+    private val surface: Surface,
+    private val assets: AssetManager,
+) : Thread("QuotaOverlayGL") {
+    private data class TouchCmd(val action: Int, val x: Float, val y: Float, val pointerId: Int)
+
+    private val touches = ConcurrentLinkedQueue<TouchCmd>()
+    @Volatile private var running = true
+    @Volatile private var pendingWidth = 0
+    @Volatile private var pendingHeight = 0
+
+    fun resize(width: Int, height: Int) {
+        pendingWidth = width
+        pendingHeight = height
+    }
+
+    fun touch(action: Int, x: Float, y: Float, pointerId: Int) {
+        touches.offer(TouchCmd(action, x, y, pointerId))
+    }
+
+    fun shutdown() {
+        running = false
+    }
+
+    override fun run() {
+        val handle = try {
+            NativeOverlay.nativeInit(surface, assets)
+        } catch (e: Throwable) {
+            0L
+        }
+        if (handle == 0L) return
+        var last = System.nanoTime()
+        try {
+            while (running) {
+                val w = pendingWidth
+                val h = pendingHeight
+                if (w > 0 && h > 0) {
+                    NativeOverlay.nativeResize(handle, w, h)
+                    pendingWidth = 0
+                    pendingHeight = 0
+                }
+                while (true) {
+                    val cmd = touches.poll() ?: break
+                    NativeOverlay.nativeTouch(handle, cmd.action, cmd.x, cmd.y, cmd.pointerId)
+                }
+                val now = System.nanoTime()
+                var dt = (now - last) / 1_000_000_000f
+                last = now
+                if (dt <= 0f) dt = 1f / 60f
+                val result = try {
+                    NativeOverlay.nativeRender(handle, dt)
+                } catch (e: Throwable) {
+                    -1f
+                }
+                if (result < 0f) break
+                Thread.sleep(4)
+            }
+        } catch (e: InterruptedException) {
+            // 正常退出
+        } finally {
+            try {
+                NativeOverlay.nativeDestroy(handle)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+}

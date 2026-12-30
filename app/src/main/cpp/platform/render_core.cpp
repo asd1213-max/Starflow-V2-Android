@@ -53,6 +53,7 @@ struct RenderCore::Impl {
     bool ready = false;
     bool platformBackend = false;
     bool rendererBackend = false;
+    bool transparent = false;
 
     int width = 0;
     int height = 0;
@@ -241,13 +242,17 @@ struct RenderCore::Impl {
 
         ImGui::NewFrame();
         std::shared_ptr<const UiState> snapshot = stateStore->get();
-        starflow::Draw(state, resources, true, snapshot.get(), &emitEventTrampoline, events);
+        starflow::Draw(state, resources, !transparent, snapshot.get(), &emitEventTrampoline, events);
         ImGui::Render();
 
         const int viewW = width > 0 ? width : static_cast<int>(io.DisplaySize.x);
         const int viewH = height > 0 ? height : static_cast<int>(io.DisplaySize.y);
         glViewport(0, 0, viewW, viewH);
-        glClearColor(.01f, .02f, .055f, 1.f);
+        if (transparent) {
+            glClearColor(0.f, 0.f, 0.f, 0.f);
+        } else {
+            glClearColor(.01f, .02f, .055f, 1.f);
+        }
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         return eglSwapBuffers(display, surface) == EGL_TRUE;
@@ -305,6 +310,10 @@ bool RenderCore::renderFrame(float dt) {
 
 void RenderCore::destroy() {
     impl_->destroy();
+}
+
+void RenderCore::setTransparentBackground(bool transparent) {
+    impl_->transparent = transparent;
 }
 
 bool RenderCore::ready() const {

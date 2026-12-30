@@ -1,5 +1,13 @@
 # 变更记录
 
+## 阶段⑤（2026-12-30）
+
+- 主界面改为常规中文安卓界面（标准 `Activity` + 卡片列表/工具栏/详情与历史对话框），不再以全屏星流面板作为启动页；默认语言改为中文（`Options.english=false`）。
+- 新增悬浮窗前台服务 `OverlayService` + GL 线程 `OverlayRenderThread` + JNI `NativeOverlay`：星章悬浮球（拖动/贴边/长按菜单）、点击展开透明背景星流面板（SurfaceView + `RenderCore::setTransparentBackground`）、常驻通知、悬浮窗权限引导、Android 14+ `specialUse` 前台服务声明。
+- 悬浮窗事件由服务消费（刷新/选账号/历史区间/打开控制台/收起/跳转主界面）；主界面与悬浮窗共用 UiState 与事件队列。
+- 新增 `DashboardMath`、`HistoryDialog`、`LineChartView` 与主界面布局/卡片/详情/历史布局；修复 targetSdk 35 edge-to-edge 状态栏遮挡。
+- 已验证：`assembleDebug`/单元测试通过；模拟器中文主界面、详情/历史对话框、悬浮球显示、点击展开透明星流面板正常。
+
 ## 阶段④（2026-12-30）
 
 - 新增 `QuotaRepository`：刷新单个/全部启用账号，成功快照（JSON payload）与历史使用记录写入 Room，失败记录最近错误；新增 `usage_records` 区间查询。

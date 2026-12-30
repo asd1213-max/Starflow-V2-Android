@@ -34,7 +34,8 @@ struct Options {
                           false,false,false, false,false,false};
     float amount=.54f, speed=.5f, depth=.67f, light=.91f;
     int palette=0;
-    bool english=true, fixed=false, zoom=false;
+    // 我方修改：默认中文界面（原上游默认英文），仍保留顶栏语言切换
+    bool english=false, fixed=false, zoom=false;
 };
 struct State {
     Options opt;

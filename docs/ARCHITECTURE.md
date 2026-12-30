@@ -1,17 +1,18 @@
-# 架构设计（阶段④更新）
+# 架构设计（阶段⑤更新）
 
 ## 1. 分层
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│ Kotlin 业务层（阶段③已接入）                             │
+│ Kotlin 业务层（阶段③已接入，阶段⑤含悬浮窗服务）           │
 │ AppContainer 手动 DI / 账号管理 / Keystore 加密 / Room /  │
-│ Retrofit 网络 / 平台适配器 / 原生对话框（悬浮窗服务阶段⑤） │
+│ Retrofit 网络 / 平台适配器 / 中文主界面 / 悬浮窗前台服务   │
 └──────────────────────┬──────────────────────────────────┘
                        │ JNI 桥（JSON 状态快照 ↓ / JSON 事件数组 ↑）
 ┌──────────────────────┴──────────────────────────────────┐
 │ C++ 原生层                                                │
 │  platform/RenderCore：EGL + ImGui + OpenGL ES + 资源      │
+│  （主界面不再用 NativeActivity，只由悬浮窗 SurfaceView 驱动）│
 │  starflow/：上游绘制核心（starflow.cpp + imgui）           │
 │  ui_state/：UiState、线程安全快照存储、事件队列、JSON 编解码 │
 │  bridge/：JNI 导出函数                                     │
@@ -68,7 +69,7 @@ void destroy();
 - `renderFrame`：每帧读取最新 `UiState` 快照调用 `starflow::Draw`，再走 OpenGL ES 3 渲染与 `eglSwapBuffers`。
 - `destroy`：按原 `App::release` 顺序清理 ImGui/纹理/EGL。
 
-线程模型：所有 `RenderCore` 方法必须在渲染线程调用。`main.cpp` 的 NativeActivity 主循环线程即渲染线程；阶段⑤悬浮窗会为 `SurfaceView` 建立专用 GL 线程，通过 JNI 把 `Surface` 转成 `ANativeWindow*` 后交给 `RenderCore`。
+线程模型：所有 `RenderCore` 方法必须在渲染线程调用。阶段⑤起 `main.cpp` 的 NativeActivity 不再作为启动入口（保留上游代码/构建），正常主界面由 Kotlin `MainActivity` 实现；悬浮窗 `OverlayService` 为 `SurfaceView` 建立专用 GL 线程 `OverlayRenderThread`，通过 JNI（`NativeOverlay.nativeInit(surface, assets)`）把 `Surface` 转成 `ANativeWindow*` 后交给 `RenderCore`，并调用 `setTransparentBackground(true)` 隐藏整屏壁纸、只画星流面板。
 
 NativeActivity 宿主（`main.cpp`）仅负责：
 
@@ -152,6 +153,7 @@ object NativeBridge {
 - `nativeSetUiState(json)`：解析并替换快照，失败返回 false。
 - `nativePollEvents()`：一次性取出事件队列并序列化为 JSON 数组（空队列返回 `[]`）。
 - 导出符号：`Java_com_example_quotafloat_bridge_NativeBridge_nativeSetUiState` / `..._nativePollEvents`。
+- 阶段⑤新增悬浮窗桥 `bridge/NativeOverlay.kt`：`nativeInit(surface, assets)` 返回句柄；`nativeResize/nativeTouch/nativeRender/nativeDestroy` 均在悬浮窗 GL 线程调用；`nativeRender` 返回 1 正常 / 0 需重建 / -1 已销毁。
 
 ### 4.3 事件数组（原生 → Kotlin）
 
@@ -186,13 +188,12 @@ object NativeBridge {
 - 渲染线程把事件写入 `EventQueue`（互斥锁）；Kotlin 在自己的线程调用 `nativePollEvents()` 取走并回到主线程处理。禁止跨线程直接改 ImGui 状态。
 - 禁止在渲染线程做任何 JNI 回调进 Kotlin；事件只进队列。
 
-## 5. 阶段④的 UI 接入现状
+## 5. 阶段⑤的 UI 现状
 
-- 总览页（第 1 个导航页）由 `UiState.accounts` 驱动：3 列 × 5 行网格，每格显示状态点、平台名、别名、核心数字、次要信息；点击卡片发出 `account_selected`。
-- 上游实际只有 4 个内容页（`page` 0..3），月牙第 5 项（action id 14）原来是缩放按钮；阶段③把它改为「账号管理」入口（只发 `account_manage_requested` 事件，不切页），阶段⑥再决定是否扩成完整账号管理页。
-- 其余页面：只有设置页（第 4 个内容页）暂时保留上游原样，待阶段⑥替换为刷新/浮窗等真实设置项。
-- `UiState` 由 Kotlin `UiStatePublisher` 从 Room 的账号、快照、历史组装后经 JNI 推送；总览卡片显示真实余额/剩余%、状态点和最近刷新时间。
-- 无账号时总览显示 `No accounts yet` 与引导文案；点击月牙最下方图标打开账号管理对话框。账号新增/编辑时通过 DeepSeek 适配器测活，成功后 AES-256-GCM 加密入库并立即刷新一次额度。
+- **常规主界面**（`MainActivity : Activity`）：中文深色卡片列表，显示平台/别名/状态点/余额/最近刷新；顶栏刷新；按钮“添加账号 / 账号管理 / 显示悬浮窗”；卡片含“详情 / 历史 / 刷新”；详情对话框显示余额、赠金/充值、额度窗口、错误、数据来源、控制台外链；历史对话框显示自绘曲线 + 7/30 天切换 + 日均消耗/预计可用天数。默认中文（`Options.english=false`），保留顶栏中英文切换（影响悬浮面板）。
+- **悬浮窗**（`OverlayService` 前台服务）：`TYPE_APPLICATION_OVERLAY` 星章悬浮球（可拖动、贴边吸附、长按菜单：锁定位置/隐藏 10 分钟/关闭浮窗）；点击悬浮球展开/收起缩小版星流面板（`SurfaceView` + 专用 GL 线程 + 透明背景，面板沿用上游星流 UI 与五个导航行为）；事件队列由服务消费（刷新/选账号/历史区间/打开控制台/收起面板/账号管理跳转主界面）。权限未授予时主界面跳转系统设置，不崩溃；Android 14+ 声明 `foregroundServiceType="specialUse"`，常驻低优先级通知带“关闭悬浮窗”动作。
+- 星流面板在悬浮窗中仍为总览/详情/历史页（阶段④绘制代码复用），设置页暂时保留上游原样（阶段⑥替换）。
+- `UiState` 由 Kotlin `UiStatePublisher` 从 Room 的账号、快照、历史组装后经 JNI 推送；主界面与悬浮窗共用同一份状态与事件队列。
 - 阶段④起：总览显示真实余额/剩余% 与状态点、最后刷新时间；顶栏新增刷新按钮（总览刷新全部启用账号，详情/历史页刷新当前账号）；点击卡片进入平台详情页（余额/赠金/充值、额度窗口、数据来源、最近刷新、错误信息、“打开控制台”）；第 3 个内容页为历史页（7/30 天曲线，DrawList 自绘折线+渐变填充，日均消耗/预计可用天数，数据不足明确提示）。
 - 字体：上游 `flow.otf` 为子集字体；阶段④新增 `assets/SourceHanSansCN-Regular.otf`（思源黑体，OFL-1.1，许可证 `assets/OFL-SourceHanSans.txt`）以 MergeMode 合并为 CJK 回退字体，解决中文别名与新文案缺字；原字体/素材未删改。
 
@@ -215,16 +216,21 @@ object NativeBridge {
 | `data/security/` | Android Keystore AES-256-GCM（`quotafloat_credentials`），密文与 IV 分列保存；纯函数 `KeyMasking` 生成脱敏指纹 |
 | `data/settings/SettingsRepository.kt` | DataStore Preferences：刷新间隔、告警开关/阈值、语言、配色 |
 | `ui/AccountDialogs.kt` + `res/layout/` | 原生 `AlertDialog`：账号列表（添加/编辑/删除/启停/上移下移）+ 添加/编辑对话框（平台选择、别名、密码型 API Key；测活后保存） |
+| `ui/HistoryDialog.kt`、`ui/LineChartView.kt` | 主界面历史对话框：自绘折线 + 渐变填充、7/30 天切换、日均/预计天数 |
+| `overlay/OverlayService.kt`、`overlay/OverlayRenderThread.kt` | 悬浮窗前台服务（悬浮球、拖动吸附、长按菜单、SurfaceView 面板、通知、事件消费）与 GL 渲染线程 |
+| `bridge/NativeOverlay.kt` | 悬浮窗 JNI 桥（init/resize/touch/render/destroy） |
+| `data/DashboardMath.kt` | 主界面/对话框共用的状态、余额文本、时间与历史统计计算 |
 
-线程模型补充：`MainActivity` 主线程轮询原生事件队列并操作对话框；对话框的测活/入库通过 `runAsync` 切到 `Dispatchers.IO` 后回主线程；`UiStatePublisher` 在 IO 线程写 `UiStateStore`，渲染线程每帧只读快照。API Key 不进日志、不进 UI 明文、不进备份（`dataExtractionRules` 排除全部数据）；网络仅 HTTPS，`networkSecurityConfig` 禁止明文与用户 CA。
+线程模型补充：主界面 `MainActivity` 用标准 Activity 更新 UI，对话框的测活/入库通过 `runAsync` 切到 `Dispatchers.IO` 后回主线程；悬浮窗服务在主线程轮询/消费原生事件，渲染只在 `OverlayRenderThread`；`UiStatePublisher` 写 `UiStateStore`，渲染线程每帧只读快照。API Key 不进日志、不进 UI 明文、不进备份（`dataExtractionRules` 排除全部数据）；网络仅 HTTPS，`networkSecurityConfig` 禁止明文与用户 CA。
 
 阶段④刷新链路：原生点击操作 → `EventQueue` → `MainActivity` 消费 → `UiStatePublisher.refresh(target)`（先推 refreshing=true 快照，`Dispatchers.IO` 下调用适配器，成功后写 `quota_snapshots`/`usage_records`，再推最终快照）。`MainActivity.onResume` 会在账号数据超过 `settings.refreshIntervalMinutes`（默认 5 分钟）时自动刷新一次；真正的后台/前台定时刷新与 WorkManager 兜底留待阶段⑤。
 
 ## 7. 已知 TODO
 
 - 阶段④已完成：总览/详情/历史接真实数据、刷新按钮与刷新中状态、快照/历史落库、详情页与历史曲线；搜索过滤留待后续。
-- 阶段⑤：悬浮窗服务与 GL 线程托管 `RenderCore`（JNI 创建/销毁实例），处理 `Surface` 生命周期。
+- 阶段⑤已完成：悬浮窗悬浮球/前台服务/权限引导/展开面板（透明星流面板 + GL 线程）与中文常规主界面。
 - 阶段⑥：其余平台、告警、设置项与完整页面映射。
 - 阶段⑦：把主机单测接入 Gradle/CI，补 JNI 往返测试与真机验收清单。
 - `build-native.ps1` 已同步新目录结构，但本机为 Linux 无 PowerShell，尚未实际执行验证。
 - 阶段③/④的真实 Key 端到端（Keystore 保存 + 刷新成功）尚未用真实账号验证；401 测活错误链路已实测，阶段④的详情/历史界面用未加密测试数据验证。
+- 悬浮窗面板尺寸当前按主屏宽度 94% 计算（竖屏约 1015x507px）；悬浮球坐标使用 `displayMetrics`，在部分异形屏/分屏下可能需要改用窗口度量。长按菜单在部分系统上可能受悬浮窗对话框限制，已加异常保护。

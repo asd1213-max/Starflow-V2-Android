@@ -107,6 +107,28 @@
 - 阶段④新增开源字体素材属于“新增”而非替换，上游 `flow.otf` 及其余素材保持原样。
 - 阶段④界面验证使用调试库中的未加密测试数据（测试账号/快照/历史点），真实 Key 端到端仍未验证。
 
+阶段⑤（中文常规主界面 + 悬浮窗服务）：
+
+| 文件 | 类型 | 改动内容与原因 |
+|---|---|---|
+| `app/src/main/AndroidManifest.xml` | 修改 | 新增 `SYSTEM_ALERT_WINDOW`/`FOREGROUND_SERVICE`/`FOREGROUND_SERVICE_SPECIAL_USE`/`POST_NOTIFICATIONS`；`MainActivity` 改为普通 Activity（去掉 NativeActivity 元数据/横屏/全屏主题，应用主题改为 `Theme.Material.NoActionBar`）；注册 `OverlayService`（`foregroundServiceType="specialUse"`） |
+| `app/src/main/java/.../MainActivity.kt` | 重写 | 标准 Activity 中文主界面（刷新、添加/管理账号、悬浮窗开关、账号卡片、详情/历史对话框、edge-to-edge insets） |
+| `app/src/main/java/.../ui/AccountDialogs.kt` | 修改 | 暴露 `showAddAccount()` 供主界面“添加账号”按钮调用 |
+| `app/src/main/cpp/starflow/starflow.h` | 修改 | `Options.english` 默认改为 `false`（默认中文） |
+| `app/src/main/cpp/platform/render_core.h/.cpp` | 修改 | 新增 `setTransparentBackground(bool)`：透明清屏且不绘制全屏壁纸，供悬浮窗使用 |
+| `app/src/main/cpp/bridge/jni_bridge.cpp` | 修改 | 新增 `NativeOverlay` JNI 导出（init/resize/touch/render/destroy） |
+| `app/src/main/java/.../overlay/OverlayService.kt`、`OverlayRenderThread.kt` | 新增 | 悬浮球/展开面板前台服务与专用 GL 渲染线程 |
+| `app/src/main/java/.../bridge/NativeOverlay.kt` | 新增 | 悬浮窗 JNI 桥 |
+| `app/src/main/java/.../data/DashboardMath.kt` | 新增 | 主界面状态/余额/历史统计共用计算 |
+| `app/src/main/java/.../ui/HistoryDialog.kt`、`LineChartView.kt` | 新增 | 主界面历史对话框与自绘折线图 |
+| `app/src/main/res/layout/activity_main.xml`、`item_quota_card.xml`、`dialog_account_detail.xml`、`dialog_history.xml`、`res/drawable/bg_app.xml`、`bg_card.xml` | 新增 | 中文主界面/卡片/详情/历史布局与背景 |
+| `docs/ARCHITECTURE.md`、`docs/CHANGELOG.md` | 更新 | 阶段⑤架构与变更记录 |
+
+说明：
+
+- 阶段⑤起启动入口为常规 Kotlin `MainActivity`；上游 `main.cpp` 的 NativeActivity 代码仍保留并可编译，但不再在 Manifest 中注册/启动，星流面板仅由悬浮窗 `SurfaceView` 渲染（避免两个 ImGui 上下文冲突）。
+- 悬浮窗使用上游星流 UI 与新增的中文文案/思源黑体回退字体；上游素材未删改。
+
 ## 后续阶段填写规则
 
 每阶段结束时：

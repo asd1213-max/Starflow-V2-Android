@@ -66,6 +66,10 @@ class AccountDialogs(
         refreshManager()
     }
 
+    fun showAddAccount() {
+        showEditor(null)
+    }
+
     private fun refreshManager() {
         val generation = ++managerGeneration
         activity.runAsync({ container.accountRepository.listAccounts() }) { result ->
