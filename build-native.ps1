@@ -5,6 +5,14 @@ param(
     [string]$Ndk, [string]$Tools, [string]$PlatformResources, [string]$DemoKey
 )
 $ErrorActionPreference='Stop'
+# 我方修改：从根目录 gradle.properties 读取包名与版本，与 Gradle 构建保持一致
+$appProps=@{}
+Get-Content (Join-Path $PSScriptRoot 'gradle.properties') -Encoding utf8 | ForEach-Object {
+    if ($_ -match '^\s*([^#=]+?)\s*=\s*(.+?)\s*$'){ $appProps[$Matches[1]]=$Matches[2] }
+}
+$AppPackage=if($appProps['appPackage']){$appProps['appPackage']}else{'com.example.quotafloat'}
+$VersionCode=if($appProps['appVersionCode']){$appProps['appVersionCode']}else{'1'}
+$VersionName=if($appProps['appVersionName']){$appProps['appVersionName']}else{'1.0.0'}
 if (!$Sdk){$Sdk=$env:ANDROID_SDK_ROOT}
 if (!$Sdk){$Sdk=Join-Path $env:LOCALAPPDATA 'Android\Sdk'}
 if (!$Ndk){$Ndk=Join-Path $Sdk 'ndk\27.2.12479018'}
@@ -33,11 +41,13 @@ foreach($abi in $targets.Keys){
     Assert-Step 'Strip'
 }
 [xml]$manifest=Get-Content "$main/AndroidManifest.xml" -Raw -Encoding utf8
-$manifest.DocumentElement.SetAttribute('package','studio.starflow.panel')
+# 我方修改：包名改为集中配置变量（原硬编码 studio.starflow.panel）
+$manifest.DocumentElement.SetAttribute('package',$AppPackage)
 $manifest.Save("$out/AndroidManifest.xml")
 & "$Tools/aapt2.exe" compile --dir "$main/res" -o "$out/compiled.zip"
 Assert-Step 'Compile resources'
-& "$Tools/aapt2.exe" link -I $PlatformResources --manifest "$out/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code 2 --version-name 2.0 -A "$main/assets" -o "$out/unsigned.apk" "$out/compiled.zip"
+# 我方修改：版本号改为集中配置变量（原硬编码 2 / 2.0）
+& "$Tools/aapt2.exe" link -I $PlatformResources --manifest "$out/AndroidManifest.xml" --min-sdk-version 26 --target-sdk-version 35 --version-code $VersionCode --version-name $VersionName -A "$main/assets" -o "$out/unsigned.apk" "$out/compiled.zip"
 Assert-Step 'Link resources'
 $zip=[System.IO.Compression.ZipFile]::Open("$out/unsigned.apk",[System.IO.Compression.ZipArchiveMode]::Update)
 try{
@@ -62,5 +72,4 @@ Assert-Step 'Sign'
 & java -jar "$Tools/lib/apksigner.jar" verify --verbose "$out/Starflow.apk"
 Assert-Step 'Verify'
 Write-Host "Created: $out/Starflow.apk"
-
 

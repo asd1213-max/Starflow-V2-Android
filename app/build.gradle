@@ -1,18 +1,23 @@
 plugins { id 'com.android.application' }
+
+// 我方修改：应用标识与版本号改为从根目录 gradle.properties 读取，便于集中配置
+def appPackage = providers.gradleProperty('appPackage').get()
+def appVersionCode = providers.gradleProperty('appVersionCode').get().toInteger()
+def appVersionName = providers.gradleProperty('appVersionName').get()
+
 android {
-    namespace 'studio.starflow.panel'
+    namespace appPackage
     compileSdk 35
     ndkVersion '27.2.12479018'
     defaultConfig {
-        applicationId 'studio.starflow.panel'
+        applicationId appPackage
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '2.0'
+        versionCode appVersionCode
+        versionName appVersionName
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
         externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_static' } }
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' } }
     packaging { jniLibs { useLegacyPackaging = true } }
 }
-
