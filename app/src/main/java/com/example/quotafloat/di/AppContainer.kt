@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.quotafloat.bridge.UiStatePublisher
 import com.example.quotafloat.data.db.AccountRepository
 import com.example.quotafloat.data.db.QuotaDatabase
+import com.example.quotafloat.data.db.QuotaRepository
 import com.example.quotafloat.data.network.NetworkClient
 import com.example.quotafloat.data.provider.ProviderRegistry
 import com.example.quotafloat.data.provider.deepseek.DeepSeekApi
@@ -28,5 +29,11 @@ class AppContainer(context: Context) {
             ),
         ),
     )
-    val uiStatePublisher = UiStatePublisher(accountRepository, providers)
+    val quotaRepository = QuotaRepository(
+        accountRepository,
+        providers,
+        database.snapshotDao(),
+        database.usageRecordDao(),
+    )
+    val uiStatePublisher = UiStatePublisher(accountRepository, providers, quotaRepository, settingsRepository)
 }

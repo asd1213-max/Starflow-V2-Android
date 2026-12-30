@@ -1,4 +1,4 @@
-# 架构设计（阶段③更新）
+# 架构设计（阶段④更新）
 
 ## 1. 分层
 
@@ -42,7 +42,7 @@ app/src/main/cpp/
     event_queue.h                线程安全事件队列（容量 256，溢出丢最旧）
     app_state.h                  进程级单例（UiStateStore + EventQueue）
     ui_state_json.h/.cpp         JSON 解析/序列化
-    fake_ui_state.h/.cpp         阶段②临时假数据（阶段④前移除）
+    fake_ui_state.h/.cpp         阶段②假数据（应用启动已不再注入，仅供原生单测）
   bridge/
     jni_bridge.cpp               JNI 导出（nativeSetUiState / nativePollEvents）
 tests/native/
@@ -91,6 +91,7 @@ NativeActivity 宿主（`main.cpp`）仅负责：
   "revision": 3,
   "refreshing": false,
   "lastRefreshText": "21:30",
+  "selectedAccountId": "deepseek-main",
   "accounts": [
     {
       "id": "deepseek-main",
@@ -100,15 +101,39 @@ NativeActivity 宿主（`main.cpp`）仅负责：
       "secondaryValue": "granted",
       "status": 0
     }
-  ]
+  ],
+  "detail": {
+    "accountId": "deepseek-main",
+    "platform": "DeepSeek",
+    "alias": "主力 Key",
+    "status": 0,
+    "consoleUrl": "https://platform.deepseek.com/",
+    "sourceNote": "DeepSeek 官方接口 GET /user/balance",
+    "lastRefreshText": "21:30",
+    "errorText": "",
+    "balances": [
+      {"currency": "CNY", "total": "110.00", "granted": "10.00", "toppedUp": "100.00"}
+    ],
+    "windows": []
+  },
+  "history": {
+    "accountId": "deepseek-main",
+    "rangeDays": 7,
+    "currency": "CNY",
+    "points": [{"t": 1700000000000, "v": 110.25}],
+    "averagePerDay": 9.75,
+    "estimatedDaysRemaining": 10.31
+  }
 }
 ```
 
 - `revision`：快照版本；传 0 时由原生自动递增。
-- `refreshing` / `lastRefreshText`：预留给总览刷新状态显示。
+- `refreshing` / `lastRefreshText`：刷新状态与最近成功刷新时间（HH:mm）。
+- `selectedAccountId` / `detail` / `history`：当前选中账号的详情页与历史页数据；`detail`/`history` 可为 `null`。
+- `history.averagePerDay` / `estimatedDaysRemaining` 为 `null` 表示数据不足（跨度不足 1 天或点数不足），原生显示“数据不足”提示，不瞎算。
 - `accounts[]`：总览卡片；`status` 0=正常青绿、1=偏低琥珀、2=告警玫红、3=失效灰。
 - 字段类型不符的可选字段会被忽略；根节点/数组结构非法、缺少 `id` 时整体拒绝并保留旧快照。
-- `accounts` 最多 64 项；当前 UI 网格展示前 15 项（后续分页/滚动在阶段④补）。
+- `accounts` 最多 64 项；当前 UI 网格展示前 15 项（分页/滚动留待后续）。
 
 ### 4.2 JNI 桥（`bridge/jni_bridge.cpp`）
 
@@ -150,6 +175,9 @@ object NativeBridge {
 | `overlay_hide_requested` | 收起/隐藏浮窗，`value` = 是否收起 |
 | `search_requested` / `close_requested` / `settings_changed` | 预留 |
 | `account_manage_requested` | 点击月牙第 5 个导航项，请求打开原生账号管理对话框 |
+| `refresh_requested` | 点击顶栏刷新按钮；`target` 为空=刷新全部启用账号，非空=刷新该账号 |
+| `open_console_requested` | 详情页点击“打开控制台”，`target` = 官方控制台 URL（仅允许 https） |
+| `history_range_changed` | 历史页切换 7D/30D，`value` = 7 或 30 |
 
 ### 4.4 线程模型
 
@@ -158,14 +186,15 @@ object NativeBridge {
 - 渲染线程把事件写入 `EventQueue`（互斥锁）；Kotlin 在自己的线程调用 `nativePollEvents()` 取走并回到主线程处理。禁止跨线程直接改 ImGui 状态。
 - 禁止在渲染线程做任何 JNI 回调进 Kotlin；事件只进队列。
 
-## 5. 阶段③的 UI 接入现状
+## 5. 阶段④的 UI 接入现状
 
 - 总览页（第 1 个导航页）由 `UiState.accounts` 驱动：3 列 × 5 行网格，每格显示状态点、平台名、别名、核心数字、次要信息；点击卡片发出 `account_selected`。
 - 上游实际只有 4 个内容页（`page` 0..3），月牙第 5 项（action id 14）原来是缩放按钮；阶段③把它改为「账号管理」入口（只发 `account_manage_requested` 事件，不切页），阶段⑥再决定是否扩成完整账号管理页。
-- 其余页面（原动效开关/滑条/配色/设置）暂时保留上游原样，仅把部分操作通过事件回调上报，作为阶段④/⑥替换前的占位。
-- 阶段③已移除 `main.cpp` 的假数据注入；`UiState` 由 Kotlin `UiStatePublisher` 从 Room 读取账号后经 JNI 推送。当前总览卡片先显示平台/别名/`--`（灰度状态），额度数字与刷新状态在阶段④接入。
-- 无账号时总览显示 `No accounts yet` 与引导文案；点击月牙最下方图标打开账号管理对话框。账号新增/编辑时通过 DeepSeek 适配器测活（真实 401 已验证），成功后 AES-256-GCM 加密入库。
-- 字体 `flow.otf` 是上游子集字体，只包含原有 UI 用到的少数汉字；新界面若需显示任意中文别名/平台名，阶段④前需增加 CJK 回退字体（不改动/不删减上游素材，新增字体文件即可）。
+- 其余页面：只有设置页（第 4 个内容页）暂时保留上游原样，待阶段⑥替换为刷新/浮窗等真实设置项。
+- `UiState` 由 Kotlin `UiStatePublisher` 从 Room 的账号、快照、历史组装后经 JNI 推送；总览卡片显示真实余额/剩余%、状态点和最近刷新时间。
+- 无账号时总览显示 `No accounts yet` 与引导文案；点击月牙最下方图标打开账号管理对话框。账号新增/编辑时通过 DeepSeek 适配器测活，成功后 AES-256-GCM 加密入库并立即刷新一次额度。
+- 阶段④起：总览显示真实余额/剩余% 与状态点、最后刷新时间；顶栏新增刷新按钮（总览刷新全部启用账号，详情/历史页刷新当前账号）；点击卡片进入平台详情页（余额/赠金/充值、额度窗口、数据来源、最近刷新、错误信息、“打开控制台”）；第 3 个内容页为历史页（7/30 天曲线，DrawList 自绘折线+渐变填充，日均消耗/预计可用天数，数据不足明确提示）。
+- 字体：上游 `flow.otf` 为子集字体；阶段④新增 `assets/SourceHanSansCN-Regular.otf`（思源黑体，OFL-1.1，许可证 `assets/OFL-SourceHanSans.txt`）以 MergeMode 合并为 CJK 回退字体，解决中文别名与新文案缺字；原字体/素材未删改。
 
 ## 6. Kotlin 业务层（阶段③）
 
@@ -182,17 +211,20 @@ object NativeBridge {
 | `data/provider/deepseek/DeepSeekProvider.kt` | DeepSeek 官方 `GET https://api.deepseek.com/user/balance`（Bearer），解析 `is_available` + `balance_infos[]`；已核对官方文档 |
 | `data/network/NetworkClient.kt` | OkHttp/Retrofit + kotlinx.serialization 工厂（超时 15/20s，不做请求日志以免泄露 Key） |
 | `data/db/` | Room 三张表：`accounts`、`quota_snapshots`、`usage_records`；`AccountRepository` 封装加密与排序；schema 导出到 `app/schemas/` 并入库 |
+| `data/db/QuotaRepository.kt` | 阶段④新增：刷新单个/全部账号，成功快照与历史点写 Room，记录最近错误；提供最新快照与区间历史查询 |
 | `data/security/` | Android Keystore AES-256-GCM（`quotafloat_credentials`），密文与 IV 分列保存；纯函数 `KeyMasking` 生成脱敏指纹 |
 | `data/settings/SettingsRepository.kt` | DataStore Preferences：刷新间隔、告警开关/阈值、语言、配色 |
 | `ui/AccountDialogs.kt` + `res/layout/` | 原生 `AlertDialog`：账号列表（添加/编辑/删除/启停/上移下移）+ 添加/编辑对话框（平台选择、别名、密码型 API Key；测活后保存） |
 
 线程模型补充：`MainActivity` 主线程轮询原生事件队列并操作对话框；对话框的测活/入库通过 `runAsync` 切到 `Dispatchers.IO` 后回主线程；`UiStatePublisher` 在 IO 线程写 `UiStateStore`，渲染线程每帧只读快照。API Key 不进日志、不进 UI 明文、不进备份（`dataExtractionRules` 排除全部数据）；网络仅 HTTPS，`networkSecurityConfig` 禁止明文与用户 CA。
 
+阶段④刷新链路：原生点击操作 → `EventQueue` → `MainActivity` 消费 → `UiStatePublisher.refresh(target)`（先推 refreshing=true 快照，`Dispatchers.IO` 下调用适配器，成功后写 `quota_snapshots`/`usage_records`，再推最终快照）。`MainActivity.onResume` 会在账号数据超过 `settings.refreshIntervalMinutes`（默认 5 分钟）时自动刷新一次；真正的后台/前台定时刷新与 WorkManager 兜底留待阶段⑤。
+
 ## 7. 已知 TODO
 
-- 阶段④：总览/详情/历史接真实数据；补刷新按钮与刷新中状态、搜索过滤、详情页与历史曲线；把阶段③验证通过的额度快照写入 Room 并展示到卡片。
+- 阶段④已完成：总览/详情/历史接真实数据、刷新按钮与刷新中状态、快照/历史落库、详情页与历史曲线；搜索过滤留待后续。
 - 阶段⑤：悬浮窗服务与 GL 线程托管 `RenderCore`（JNI 创建/销毁实例），处理 `Surface` 生命周期。
 - 阶段⑥：其余平台、告警、设置项与完整页面映射。
 - 阶段⑦：把主机单测接入 Gradle/CI，补 JNI 往返测试与真机验收清单。
 - `build-native.ps1` 已同步新目录结构，但本机为 Linux 无 PowerShell，尚未实际执行验证。
-- 阶段③的账号保存（Keystore 加密 + Room 写入）因缺真实 Key 尚未在模拟器上端到端保存验证；401 测活错误链路已实测。
+- 阶段③/④的真实 Key 端到端（Keystore 保存 + 刷新成功）尚未用真实账号验证；401 测活错误链路已实测，阶段④的详情/历史界面用未加密测试数据验证。

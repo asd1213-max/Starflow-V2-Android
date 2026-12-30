@@ -1,10 +1,13 @@
 package com.example.quotafloat
 
 import android.app.NativeActivity
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import com.example.quotafloat.bridge.NativeBridge
 import com.example.quotafloat.bridge.NativeEventDto
 import com.example.quotafloat.di.AppContainer
@@ -14,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
@@ -52,6 +56,7 @@ class MainActivity : NativeActivity() {
         handler.removeCallbacks(pollEvents)
         handler.post(pollEvents)
         refreshUiState()
+        maybeAutoRefresh()
     }
 
     override fun onPause() {
@@ -112,9 +117,49 @@ class MainActivity : NativeActivity() {
         for (event in events) {
             when (event.type) {
                 "account_manage_requested" -> dialogs?.showAccountManager()
-                // account_selected 在阶段④接入详情页；其余事件按阶段逐步消费。
+                "account_selected" -> scope.launch { container.uiStatePublisher.selectAccount(event.target) }
+                "refresh_requested" -> scope.launch {
+                    container.uiStatePublisher.refresh(event.target.ifBlank { null })
+                }
+                "history_range_changed" -> scope.launch {
+                    container.uiStatePublisher.setHistoryRange(event.value.toInt())
+                }
+                "open_console_requested" -> openConsole(event.target)
                 else -> Unit
             }
+        }
+    }
+
+    private fun maybeAutoRefresh() {
+        scope.launch {
+            try {
+                val accounts = container.accountRepository.listAccounts().filter { it.enabled }
+                if (accounts.isEmpty()) return@launch
+                val intervalMs = container.settingsRepository.settings.first().refreshIntervalMinutes * 60_000L
+                val now = System.currentTimeMillis()
+                val stale = accounts.any { account ->
+                    val last = container.quotaRepository.latestFetchedAt(account.id)
+                    last == null || now - last >= intervalMs
+                }
+                if (stale) container.uiStatePublisher.refresh(null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "auto refresh failed", e)
+            }
+        }
+    }
+
+    private fun openConsole(url: String) {
+        if (!url.startsWith("https://")) {
+            Toast.makeText(this, "无效的控制台链接", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Throwable) {
+            Log.w(TAG, "open console failed", e)
+            Toast.makeText(this, "无法打开浏览器", Toast.LENGTH_SHORT).show()
         }
     }
 

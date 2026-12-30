@@ -1,5 +1,14 @@
 # 变更记录
 
+## 阶段④（2026-12-30）
+
+- 新增 `QuotaRepository`：刷新单个/全部启用账号，成功快照（JSON payload）与历史使用记录写入 Room，失败记录最近错误；新增 `usage_records` 区间查询。
+- `UiStatePublisher` 扩展：生成总览真实余额/状态点/最后刷新时间、选中账号详情（余额/赠金/充值、窗口、来源、错误）、历史（点列、日均消耗、预计可用天数）；`refresh/select/setHistoryRange` 状态流。
+- `MainActivity` 消费 `account_selected / refresh_requested / open_console_requested / history_range_changed`，悬停自动刷新（超过刷新间隔时）；对话框保存后立即刷新新账号额度。
+- C++：顶栏新增刷新图标；总览显示最后刷新/刷新中与真实余额；新增详情页与历史页（DrawList 折线 + 渐变填充、7D/30D 切换、数据不足提示）；扩展 UiState JSON 解析/序列化与事件枚举。
+- 新增思源黑体 CJK 回退字体（OFL 许可入库），修复中文别名与新文案缺字；`ui_state_json_test` 补充详情/历史/新事件往返测试。
+- 验证：原生单测与 Kotlin 单测通过；`gradle assembleDebug` 通过；模拟器用测试数据库验证总览/详情/历史页显示，刷新按钮事件与 7D/30D 切换事件日志正常。
+
 ## 阶段③（2026-12-30）
 
 - 接入 Kotlin 业务层：Gradle Kotlin/KSP/serialization 插件、Room + DataStore + Retrofit/OkHttp + kotlinx.serialization；手动 DI（`AppContainer`）。

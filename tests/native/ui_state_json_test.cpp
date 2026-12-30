@@ -41,6 +41,27 @@ void testRoundTrip() {
     quota::UiState original;
     check(quota::parseUiStateJson(quota::fakeUiStateJson(), original), "parse original");
     original.accounts[1].alias = "Coding \"Plan\" \\ 中文";
+    original.selectedAccountId = "deepseek-main";
+    original.detail.present = true;
+    original.detail.accountId = "deepseek-main";
+    original.detail.platform = "DeepSeek";
+    original.detail.alias = "Main Key";
+    original.detail.status = 0;
+    original.detail.consoleUrl = "https://platform.deepseek.com/";
+    original.detail.sourceNote = "DeepSeek 官方接口 GET /user/balance";
+    original.detail.lastRefreshText = "21:30";
+    original.detail.balances.push_back(quota::UiBalance{"CNY", "110.00", "10.00", "100.00"});
+    original.detail.windows.push_back(quota::UiWindow{"5h window", 72.0, "22:00"});
+    original.history.present = true;
+    original.history.accountId = "deepseek-main";
+    original.history.rangeDays = 30;
+    original.history.currency = "CNY";
+    original.history.points.push_back(quota::UiHistoryPoint{1700000000000LL, 110.25});
+    original.history.points.push_back(quota::UiHistoryPoint{1700086400000LL, 100.5});
+    original.history.hasAverage = true;
+    original.history.averagePerDay = 9.75;
+    original.history.hasEstimate = true;
+    original.history.estimatedDaysRemaining = 10.31;
     const std::string encoded = quota::uiStateToJson(original);
     quota::UiState decoded;
     std::string error;
@@ -55,6 +76,17 @@ void testRoundTrip() {
             check(decoded.accounts[i].status == original.accounts[i].status, "round-trip status");
         }
     }
+    check(decoded.selectedAccountId == "deepseek-main", "round-trip selected account");
+    check(decoded.detail.present && decoded.detail.balances.size() == 1, "round-trip detail");
+    if (decoded.detail.present && decoded.detail.balances.size() == 1) {
+        check(decoded.detail.balances[0].currency == "CNY", "detail balance currency");
+        check(decoded.detail.balances[0].total == "110.00", "detail balance total");
+        check(decoded.detail.windows.size() == 1 && decoded.detail.windows[0].remainingPercent == 72.0,
+              "detail window");
+    }
+    check(decoded.history.present && decoded.history.points.size() == 2, "round-trip history");
+    check(decoded.history.hasAverage && decoded.history.averagePerDay == 9.75, "history average");
+    check(decoded.history.hasEstimate && decoded.history.rangeDays == 30, "history estimate/range");
 
     quota::UiState unicode;
     check(quota::parseUiStateJson(
@@ -122,6 +154,19 @@ void testStoreAndQueue() {
     check(json.find("\"account_selected\"") != std::string::npos, "event name serialized");
     check(json.find("\"target\":\"deepseek-main\"") != std::string::npos, "event target serialized");
     check(json.find("\"value\":0.54") != std::string::npos, "event value serialized");
+
+    quota::EventQueue more;
+    quota::UiEvent console;
+    console.type = quota::UiEventType::OpenConsoleRequested;
+    console.target = "https://platform.deepseek.com/";
+    more.push(console);
+    quota::UiEvent range;
+    range.type = quota::UiEventType::HistoryRangeChanged;
+    range.value = 30;
+    more.push(range);
+    const std::string moreJson = quota::eventsToJson(more.drain());
+    check(moreJson.find("\"open_console_requested\"") != std::string::npos, "console event name");
+    check(moreJson.find("\"history_range_changed\"") != std::string::npos, "history range event name");
 }
 
 } // namespace

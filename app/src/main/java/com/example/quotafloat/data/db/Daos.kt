@@ -59,6 +59,9 @@ interface UsageRecordDao {
     @Query("SELECT * FROM usage_records WHERE account_id = :accountId ORDER BY recorded_at ASC LIMIT :limit")
     suspend fun recent(accountId: String, limit: Int): List<UsageRecordEntity>
 
+    @Query("SELECT * FROM usage_records WHERE account_id = :accountId AND recorded_at >= :since ORDER BY recorded_at ASC")
+    suspend fun since(accountId: String, since: Long): List<UsageRecordEntity>
+
     @Query("DELETE FROM usage_records WHERE account_id = :accountId")
     suspend fun clearForAccount(accountId: String)
 }

@@ -176,10 +176,15 @@ class AccountDialogs(
                         provider.validateCredential(key).getOrThrow()
                     }
                     if (editing == null) {
-                        container.accountRepository.addAccount(definition.id, alias, key)
+                        val saved = container.accountRepository.addAccount(definition.id, alias, key)
+                        // 保存后立即刷新一次额度，总览/详情可马上显示真实数据
+                        runCatching { container.quotaRepository.refresh(saved.id) }
                     } else {
                         container.accountRepository.updateAlias(editing.id, alias)
-                        if (key.isNotBlank()) container.accountRepository.updateKey(editing.id, key)
+                        if (key.isNotBlank()) {
+                            container.accountRepository.updateKey(editing.id, key)
+                            runCatching { container.quotaRepository.refresh(editing.id) }
+                        }
                     }
                 }) { result ->
                     result.fold(

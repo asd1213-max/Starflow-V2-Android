@@ -315,6 +315,133 @@ const std::string* stringField(const Json& object, const char* key) {
     return &v->str;
 }
 
+const Json* objectField(const Json& object, const char* key) {
+    const Json* v = object.find(key);
+    if (!v || v->type != Json::Type::Object) return nullptr;
+    return v;
+}
+
+std::string stringOr(const Json& object, const char* key) {
+    const std::string* v = stringField(object, key);
+    return v ? *v : std::string();
+}
+
+bool parseDetail(const Json& root, UiDetail& out, std::string& error) {
+    const Json* d = objectField(root, "detail");
+    if (!d) {
+        out = UiDetail{};
+        return true;
+    }
+    UiDetail detail;
+    detail.present = true;
+    detail.accountId = stringOr(*d, "accountId");
+    detail.platform = stringOr(*d, "platform");
+    detail.alias = stringOr(*d, "alias");
+    detail.consoleUrl = stringOr(*d, "consoleUrl");
+    detail.sourceNote = stringOr(*d, "sourceNote");
+    detail.lastRefreshText = stringOr(*d, "lastRefreshText");
+    detail.errorText = stringOr(*d, "errorText");
+    if (const Json* v = d->find("status"); v && v->type == Json::Type::Number) {
+        detail.status = std::clamp(static_cast<int>(v->number), 0, 3);
+    }
+    if (const Json* balances = d->find("balances")) {
+        if (balances->type != Json::Type::Array) {
+            error = "detail.balances must be an array";
+            return false;
+        }
+        if (balances->array.size() > 16) {
+            error = "too many balances";
+            return false;
+        }
+        for (const Json& item : balances->array) {
+            if (item.type != Json::Type::Object) {
+                error = "balance item must be an object";
+                return false;
+            }
+            detail.balances.push_back(UiBalance{
+                stringOr(item, "currency"),
+                stringOr(item, "total"),
+                stringOr(item, "granted"),
+                stringOr(item, "toppedUp"),
+            });
+        }
+    }
+    if (const Json* windows = d->find("windows")) {
+        if (windows->type != Json::Type::Array) {
+            error = "detail.windows must be an array";
+            return false;
+        }
+        if (windows->array.size() > 16) {
+            error = "too many windows";
+            return false;
+        }
+        for (const Json& item : windows->array) {
+            if (item.type != Json::Type::Object) {
+                error = "window item must be an object";
+                return false;
+            }
+            UiWindow window;
+            window.label = stringOr(item, "label");
+            window.resetText = stringOr(item, "resetText");
+            if (const Json* v = item.find("remainingPercent"); v && v->type == Json::Type::Number) {
+                window.remainingPercent = v->number;
+            }
+            detail.windows.push_back(std::move(window));
+        }
+    }
+    out = std::move(detail);
+    return true;
+}
+
+bool parseHistory(const Json& root, UiHistory& out, std::string& error) {
+    const Json* h = objectField(root, "history");
+    if (!h) {
+        out = UiHistory{};
+        return true;
+    }
+    UiHistory history;
+    history.present = true;
+    history.accountId = stringOr(*h, "accountId");
+    history.currency = stringOr(*h, "currency");
+    if (const Json* v = h->find("rangeDays"); v && v->type == Json::Type::Number) {
+        history.rangeDays = std::clamp(static_cast<int>(v->number), 1, 365);
+    }
+    if (const Json* points = h->find("points")) {
+        if (points->type != Json::Type::Array) {
+            error = "history.points must be an array";
+            return false;
+        }
+        if (points->array.size() > 5000) {
+            error = "too many history points";
+            return false;
+        }
+        for (const Json& item : points->array) {
+            if (item.type != Json::Type::Object) {
+                error = "history point must be an object";
+                return false;
+            }
+            UiHistoryPoint point;
+            if (const Json* t = item.find("t"); t && t->type == Json::Type::Number) {
+                point.t = static_cast<long long>(t->number);
+            }
+            if (const Json* v = item.find("v"); v && v->type == Json::Type::Number) {
+                point.value = v->number;
+            }
+            history.points.push_back(point);
+        }
+    }
+    if (const Json* v = h->find("averagePerDay"); v && v->type == Json::Type::Number) {
+        history.hasAverage = true;
+        history.averagePerDay = v->number;
+    }
+    if (const Json* v = h->find("estimatedDaysRemaining"); v && v->type == Json::Type::Number) {
+        history.hasEstimate = true;
+        history.estimatedDaysRemaining = v->number;
+    }
+    out = std::move(history);
+    return true;
+}
+
 std::string escapeJson(const std::string& value) {
     std::string out;
     out.reserve(value.size() + 2);
@@ -409,6 +536,11 @@ bool parseUiStateJson(const std::string& json, UiState& out, std::string* error)
             state.accounts.push_back(std::move(account));
         }
     }
+    if (const std::string* v = stringField(root, "selectedAccountId")) {
+        state.selectedAccountId = *v;
+    }
+    if (!parseDetail(root, state.detail, err)) return false;
+    if (!parseHistory(root, state.history, err)) return false;
 
     out = std::move(state);
     return true;
@@ -427,6 +559,7 @@ std::string uiStateToJson(const UiState& state) {
     out += ",\"refreshing\":";
     out += state.refreshing ? "true" : "false";
     out += ",\"lastRefreshText\":" + escapeJson(state.lastRefreshText);
+    out += ",\"selectedAccountId\":" + escapeJson(state.selectedAccountId);
     out += ",\"accounts\":[";
     for (size_t i = 0; i < state.accounts.size(); ++i) {
         const UiAccount& a = state.accounts[i];
@@ -438,7 +571,60 @@ std::string uiStateToJson(const UiState& state) {
         out += ",\"secondaryValue\":" + escapeJson(a.secondaryValue);
         out += ",\"status\":" + std::to_string(a.status) + "}";
     }
-    out += "]}";
+    out += "]";
+    out += ",\"detail\":";
+    if (state.detail.present) {
+        const UiDetail& d = state.detail;
+        out += "{\"accountId\":" + escapeJson(d.accountId);
+        out += ",\"platform\":" + escapeJson(d.platform);
+        out += ",\"alias\":" + escapeJson(d.alias);
+        out += ",\"status\":" + std::to_string(d.status);
+        out += ",\"consoleUrl\":" + escapeJson(d.consoleUrl);
+        out += ",\"sourceNote\":" + escapeJson(d.sourceNote);
+        out += ",\"lastRefreshText\":" + escapeJson(d.lastRefreshText);
+        out += ",\"errorText\":" + escapeJson(d.errorText);
+        out += ",\"balances\":[";
+        for (size_t i = 0; i < d.balances.size(); ++i) {
+            const UiBalance& b = d.balances[i];
+            if (i) out += ",";
+            out += "{\"currency\":" + escapeJson(b.currency);
+            out += ",\"total\":" + escapeJson(b.total);
+            out += ",\"granted\":" + escapeJson(b.granted);
+            out += ",\"toppedUp\":" + escapeJson(b.toppedUp) + "}";
+        }
+        out += "],\"windows\":[";
+        for (size_t i = 0; i < d.windows.size(); ++i) {
+            const UiWindow& w = d.windows[i];
+            if (i) out += ",";
+            out += "{\"label\":" + escapeJson(w.label);
+            out += ",\"remainingPercent\":" + numberToString(w.remainingPercent);
+            out += ",\"resetText\":" + escapeJson(w.resetText) + "}";
+        }
+        out += "]}";
+    } else {
+        out += "null";
+    }
+    out += ",\"history\":";
+    if (state.history.present) {
+        const UiHistory& h = state.history;
+        out += "{\"accountId\":" + escapeJson(h.accountId);
+        out += ",\"rangeDays\":" + std::to_string(h.rangeDays);
+        out += ",\"currency\":" + escapeJson(h.currency);
+        out += ",\"points\":[";
+        for (size_t i = 0; i < h.points.size(); ++i) {
+            if (i) out += ",";
+            out += "{\"t\":" + std::to_string(h.points[i].t);
+            out += ",\"v\":" + numberToString(h.points[i].value) + "}";
+        }
+        out += "],\"averagePerDay\":";
+        out += h.hasAverage ? numberToString(h.averagePerDay) : "null";
+        out += ",\"estimatedDaysRemaining\":";
+        out += h.hasEstimate ? numberToString(h.estimatedDaysRemaining) : "null";
+        out += "}";
+    } else {
+        out += "null";
+    }
+    out += "}";
     return out;
 }
 
@@ -458,6 +644,8 @@ const char* eventTypeName(UiEventType type) {
     case UiEventType::PanelCentered: return "panel_centered";
     case UiEventType::OverlayHideRequested: return "overlay_hide_requested";
     case UiEventType::AccountManageRequested: return "account_manage_requested";
+    case UiEventType::OpenConsoleRequested: return "open_console_requested";
+    case UiEventType::HistoryRangeChanged: return "history_range_changed";
     }
     return "unknown";
 }

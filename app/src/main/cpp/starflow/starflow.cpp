@@ -43,6 +43,10 @@ const V nav[]={{307,265},{297,309},{294,353},{296,397},{307,441}};
 constexpr float HeaderY=236, HeaderX=885, HeaderStep=32;
 constexpr float GridX=563, GridY=280, ColW=145, RowH=32;
 constexpr float TrackX=716, TrackW=219;
+// 我方新增：顶栏刷新按钮、详情页控制台按钮、历史页 7D/30D 切换的命中区域
+constexpr float RefreshX=1013, RefreshY=HeaderY;
+constexpr float ConsoleX=848, ConsoleY=274, ConsoleW=140, ConsoleH=24;
+constexpr float RangeX=893, RangeY=274, RangeW=44, RangeH=24, RangeGap=8;
 
 void glint(ImDrawList* d,V o,float sz,Col color){
     V pts[8];for(int i=0;i<8;i++){
@@ -244,6 +248,15 @@ struct Panel {
         }
         if(i==7){circle(0,0,5.8f);dot(x,y,2.1f*size,ink);seg(-9,0,-5,0);seg(9,0,5,0);seg(0,-9,0,-5);seg(0,9,0,5);}
         if(i==8)seg(-7,0,7,0);
+        if(i==9){
+            // 我方新增：刷新箭头（沿用原笔触粗细与金色/冷色描边风格）
+            d->AddBezierCubic(p(x-6.4f*size,y-1.2f*size),p(x-6.6f*size,y-8.2f*size),
+                p(x+4.4f*size,y-9.4f*size),p(x+6.4f*size,y-2.4f*size),c(ink),1.5f*scale*size,14);
+            d->AddBezierCubic(p(x+6.4f*size,y+1.2f*size),p(x+6.6f*size,y+8.2f*size),
+                p(x-4.4f*size,y+9.4f*size),p(x-6.4f*size,y+2.4f*size),c(ink),1.5f*scale*size,14);
+            seg(4.2f,-7.2f,7.0f,-4.0f);seg(7.0f,-4.0f,3.6f,-1.6f);
+            seg(-4.2f,7.2f,-7.0f,4.0f);seg(-7.0f,4.0f,-3.6f,1.6f);
+        }
     }
     void orbit(float x,float y,float a,float time){
         float old=alpha;alpha*=a;
@@ -302,12 +315,16 @@ float* value(Options&o,int j){return j==0?&o.amount:j==1?&o.speed:j==2?&o.depth:
 int locate(V a,int page,bool closed){
     if(closed)return len(a,nav[0])<38?90:-1;
     if(a.x<345&&a.x>254&&a.y>=243&&a.y<463)return 10+int((a.y-243)/44);
-    if(a.y>=215&&a.y<257&&a.x>=HeaderX-16&&a.x<HeaderX+112)
-        return 20+int((a.x-HeaderX+16)/HeaderStep);
+    if(a.y>=215&&a.y<257&&a.x>=HeaderX-16&&a.x<RefreshX+16)
+        return 20+int((a.x-(HeaderX-16))/HeaderStep);
+    if(page==1&&a.x>=ConsoleX&&a.x<ConsoleX+ConsoleW&&a.y>=ConsoleY&&a.y<ConsoleY+ConsoleH)
+        return 110;
+    if(page==2&&a.y>=RangeY&&a.y<RangeY+RangeH){
+        if(a.x>=RangeX&&a.x<RangeX+RangeW)return 120;
+        if(a.x>=RangeX+RangeW+RangeGap&&a.x<RangeX+2*RangeW+RangeGap)return 121;
+    }
     if(a.x>=GridX&&a.x<GridX+3*ColW&&a.y>=GridY-1&&a.y<GridY+5*RowH+1){
         if(page==0)return 30+std::clamp(int((a.y-GridY)/RowH),0,4)*3+int((a.x-GridX)/ColW);
-        if(page==1)return 50+std::clamp(int((a.y-GridY)/40),0,3);
-        if(page==2)return 60+int((a.x-GridX)/ColW);
         if(page==3)return 70+std::clamp(int((a.y-GridY)/40),0,3);
     }
     if(a.x>355&&a.x<1042&&a.y>187&&a.y<492)return 100;
@@ -327,15 +344,19 @@ void action(State&s,int id){
     if(id==70)o.fixed=!o.fixed;
     if(id==73){o=Options{};s.dx=s.dy=0;s.page=0;s.fade=0;}
 }
-// 我方新增：总览页账号卡片网格，数据来自 Kotlin 推送的 UiState（阶段②为假数据）。
+// 我方新增：总览页账号卡片网格，数据来自 Kotlin 推送的 UiState。
 void paintAccounts(Panel&b,State&s,const quota::UiState& ui){
     const Options&o=s.opt;
     int label=o.on[Contrast]?0xffffff:0xdde5ee;
+    auto tr=[&](const char*cn,const char*en){return o.english?en:cn;};
     const int count=std::min<int>(static_cast<int>(ui.accounts.size()),EffectCount);
+    std::string info=ui.refreshing
+        ?tr("正在刷新...","Refreshing...")
+        :(ui.lastRefreshText.empty()?std::string():std::string(tr("最近刷新 ","Last refresh "))+ui.lastRefreshText);
+    if(!info.empty())b.text(GridX+4,GridY-14,info.c_str(),11,0xa9bdd8,.85f,0,300);
     if(count==0){
-        // 上游 flow.otf 为子集字体，暂用 ASCII 文案避免缺字（阶段④补 CJK 回退字体）。
-        b.text(GridX+12,GridY+16,"No accounts yet",18,label,.85f);
-        b.text(GridX+12,GridY+40,"Tap the bottom nav icon to manage accounts",12,0xa9bdd8,.8f,0,330);
+        b.text(GridX+12,GridY+16,tr("暂无账号","No accounts yet"),18,label,.85f);
+        b.text(GridX+12,GridY+40,tr("点击月牙底部图标管理账号","Tap the bottom nav icon to manage accounts"),12,0xa9bdd8,.8f,0,330);
         return;
     }
     constexpr int statusColor[4]={0x5fe3c2,0xffb84d,0xff6b8a,0x8a94a6};
@@ -352,6 +373,129 @@ void paintAccounts(Panel&b,State&s,const quota::UiState& ui){
         b.text(x+21,y+23,acc.primaryValue.c_str(),14,0xffdf99,1,0,76);
         if(!acc.secondaryValue.empty())b.text(x+139,y+23,acc.secondaryValue.c_str(),10,0xa9bdd8,.85f,1,38);
     }
+}
+// 我方新增：平台详情页（余额/额度窗口/数据来源/打开控制台），数据由 Kotlin 格式化。
+void paintDetail(Panel&b,State&s,const quota::UiState&ui){
+    const Options&o=s.opt;
+    int label=o.on[Contrast]?0xffffff:0xdde5ee;
+    const quota::UiDetail& d=ui.detail;
+    if(!d.present){
+        b.text(GridX+8,GridY+24,o.english?"No account selected":"未选择账号",16,label,.85f);
+        return;
+    }
+    constexpr int statusColor[4]={0x5fe3c2,0xffb84d,0xff6b8a,0x8a94a6};
+    int col=statusColor[std::clamp(d.status,0,3)];
+    b.text(GridX+4,286,d.alias.c_str(),18,label,.96f,0,220);
+    halo(b.d,b.p(GridX+8,309),b.scale*8,col,.28f*b.alpha);
+    b.dot(GridX+8,309,3.2f,col);
+    b.text(GridX+18,309,d.platform.c_str(),12,0xa9bdd8,.9f,0,230);
+    if(!d.consoleUrl.empty()){
+        if(s.held==110)b.box(ConsoleX,ConsoleY,ConsoleW,ConsoleH,0xfce599,.16f,12);
+        b.rect(ConsoleX,ConsoleY,ConsoleW,ConsoleH,0x779fca,.62f,12,1);
+        b.text(ConsoleX+ConsoleW*.5f,ConsoleY+ConsoleH*.5f,o.english?"Open console":"打开控制台",12,0xffdf99,1,.5f,ConsoleW-12);
+    }
+    float y=334;
+    int rows=std::min<int>(static_cast<int>(d.balances.size()),2);
+    if(rows==0){
+        b.text(GridX+8,y,o.english?"No balance data":"暂无余额数据",13,0xa9bdd8,.82f,0,380);
+        y+=28;
+    } else {
+        for(int i=0;i<rows;i++){
+            const quota::UiBalance& bal=d.balances[i];
+            b.text(GridX+8,y,bal.currency.c_str(),14,0xffdf99,1,0,70);
+            b.text(GridX+80,y,bal.total.c_str(),15,label,.97f,0,160);
+            std::string sub=std::string(o.english?"granted ":"赠金 ")+(bal.granted.empty()?"--":bal.granted)
+                +(o.english?"  top-up ":"  充值 ")+(bal.toppedUp.empty()?"--":bal.toppedUp);
+            b.text(GridX+8,y+16,sub.c_str(),10,0xa9bdd8,.85f,0,420);
+            y+=38;
+        }
+    }
+    int winRows=std::min<int>(static_cast<int>(d.windows.size()),2);
+    for(int i=0;i<winRows;i++){
+        const quota::UiWindow& w=d.windows[i];
+        char pct[16];
+        if(w.remainingPercent>=0)std::snprintf(pct,sizeof(pct),"%.0f%%",w.remainingPercent);
+        else std::snprintf(pct,sizeof(pct),"--");
+        std::string line=w.label+"  "+pct+(w.resetText.empty()?std::string():"  "+w.resetText);
+        b.text(GridX+8,y,line.c_str(),11,label,.9f,0,420);
+        y+=18;
+    }
+    float metaY=std::max(426.f,y+4);
+    if(!d.errorText.empty()){
+        b.text(GridX+8,metaY,d.errorText.c_str(),11,0xff8fa6,.95f,0,424);
+        metaY+=15;
+    }
+    std::string meta=std::string(o.english?"Last refresh ":"最近刷新 ")+(d.lastRefreshText.empty()?"--":d.lastRefreshText);
+    b.text(GridX+8,metaY,meta.c_str(),10,0xa9bdd8,.85f,0,420);
+    if(!d.sourceNote.empty())b.text(GridX+8,metaY+14,d.sourceNote.c_str(),9,0xa9bdd8,.72f,0,424);
+}
+// 我方新增：历史与告警页（自绘折线 + 渐变填充 + 日均消耗/预计可用天数）。
+void paintHistory(Panel&b,State&s,const quota::UiState&ui){
+    const Options&o=s.opt;
+    int label=o.on[Contrast]?0xffffff:0xdde5ee;
+    const quota::UiHistory& h=ui.history;
+    if(!h.present){
+        b.text(GridX+8,GridY+24,o.english?"No account selected":"未选择账号",16,label,.85f);
+        return;
+    }
+    b.text(GridX+4,286,o.english?"History":"历史",18,label,.96f,0,160);
+    if(ui.detail.present)b.text(GridX+4,307,ui.detail.alias.c_str(),11,0xa9bdd8,.85f,0,220);
+    auto range=[&](float x,int days,bool sel){
+        int id=days==7?120:121;
+        if(sel||s.held==id)b.box(x,RangeY,RangeW,RangeH,0xfce599,sel?.15f:.10f,10);
+        b.text(x+RangeW*.5f,RangeY+RangeH*.5f,days==7?"7D":"30D",12,sel?0xffdf99:0x9fb4cf,sel?1:.8f,.5f);
+    };
+    range(RangeX,7,h.rangeDays==7);
+    range(RangeX+RangeW+RangeGap,30,h.rangeDays==30);
+    float left=575,right=985,top=316,bottom=396;
+    b.box(left,top,right-left,bottom-top,0x030c25,.32f,12);
+    for(int i=0;i<=3;i++){
+        float gy=top+(bottom-top)*i/3.f;
+        b.line(left+8,gy,right-8,gy,0x92c5ff,1,.13f);
+    }
+    int n=static_cast<int>(h.points.size());
+    if(n>=2){
+        double minV=h.points[0].value,maxV=minV;
+        for(const auto&p:h.points){minV=std::min(minV,p.value);maxV=std::max(maxV,p.value);}
+        if(maxV-minV<1e-9){maxV+=1.0;minV-=1.0;}
+        float padX=10,padY=12;
+        float cw=right-left-2*padX,ch=bottom-top-2*padY;
+        auto px=[&](int i){return left+padX+cw*(i/float(n-1));};
+        auto py=[&](double v){return bottom-padY-ch*float((v-minV)/(maxV-minV));};
+        // 曲线下方渐变填充：按 2px 列宽近似
+        for(int i=0;i<n-1;i++){
+            float x0=px(i),x1=px(i+1),y0=py(h.points[i].value),y1=py(h.points[i+1].value);
+            for(float x=x0;x<x1;x+=2.f){
+                float t=(x-x0)/std::max(1.f,x1-x0);
+                float y=y0+(y1-y0)*std::clamp(t,0.f,1.f);
+                float x2=std::min(x+2.f,x1);
+                b.d->AddRectFilledMultiColor(b.p(x,y),b.p(x2,bottom-padY),b.c(0x5fb8ff,.20f),b.c(0x5fb8ff,.20f),b.c(0x5fb8ff,0.f),b.c(0x5fb8ff,0.f));
+            }
+        }
+        for(int i=0;i<n-1;i++)b.d->AddLine(b.p(px(i),py(h.points[i].value)),b.p(px(i+1),py(h.points[i+1].value)),b.c(0xffd47a,.95f),1.6f*b.scale);
+        if(n<=40)for(int i=0;i<n;i++)b.dot(px(i),py(h.points[i].value),2.0f,0xffe9a9);
+    } else {
+        b.text((left+right)*.5f,(top+bottom)*.5f,o.english?"Not enough data for chart":"数据不足，暂无可绘制曲线",12,0xa9bdd8,.85f,.5f,360);
+    }
+    float sy=410;
+    if(!h.hasAverage){
+        b.text(GridX+8,sy,o.english?"Not enough data to estimate daily usage":"数据不足，暂无法计算日均消耗与预计可用天数",11,0xa9bdd8,.85f,0,424);
+    } else if(h.averagePerDay<=0.0){
+        b.text(GridX+8,sy,o.english?"No consumption in this period":"所选区间内暂无消耗",12,label,.9f,0,380);
+    } else {
+        char line[128];
+        std::snprintf(line,sizeof(line),"%s %.2f %s",o.english?"Avg/day":"日均消耗",h.averagePerDay,h.currency.c_str());
+        b.text(GridX+8,sy,line,12,label,.92f,0,260);
+        if(h.hasEstimate){
+            std::snprintf(line,sizeof(line),"%s %.1f %s",o.english?"Est. days":"预计可用",h.estimatedDaysRemaining,o.english?"days":"天");
+            b.text(GridX+8,sy+18,line,12,0xffdf99,1,0,280);
+        } else {
+            b.text(GridX+8,sy+18,o.english?"Balance is not decreasing":"余额未下降，暂不估算",11,0xa9bdd8,.8f,0,300);
+        }
+    }
+    char meta[96];
+    std::snprintf(meta,sizeof(meta),"%s %dD  %s %d",o.english?"Range":"区间",h.rangeDays,o.english?"Points":"数据点",n);
+    b.text(GridX+8,450,meta,10,0xa9bdd8,.75f,0,320);
 }
 void paintPage(Panel&b,State&s,const quota::UiState* ui){
     Options&o=s.opt;
@@ -371,7 +515,9 @@ void paintPage(Panel&b,State&s,const quota::UiState* ui){
         b.text(x+27,y,tr(effects[i]),o.english?18:17,label,o.on[Contrast]?1:.91f,0,80);
         b.toggle(x+125,y,t);
     }
-    if(s.page==1)for(int i=0;i<4;i++){
+    if(s.page==1&&ui){
+        paintDetail(b,s,*ui);
+    } else if(s.page==1)for(int i=0;i<4;i++){
         float y=300+40.f*i,t=*value(o,i),x=TrackX+TrackW*t;
         char val[24];std::snprintf(val,sizeof(val),"%d%%",int(t*100+.5f));
         b.text(579,y,tr(sliderName[i]),18,label);
@@ -381,7 +527,9 @@ void paintPage(Panel&b,State&s,const quota::UiState* ui){
         b.dot(x,y,s.slider==i?7.8f:5.8f,0xffe9a9);
         b.text(989,y,val,17,0xffdf99,1,1);
     }
-    if(s.page==2)for(int i=0;i<3;i++){
+    if(s.page==2&&ui){
+        paintHistory(b,s,*ui);
+    } else if(s.page==2)for(int i=0;i<3;i++){
         float x=GridX+72+i*ColW,y=336;bool sel=o.palette==i;
         int dark[]={0x0a295b,0x060e21,0x302e69},mid[]={0x488ccf,0x284577,0x979add};
         b.box(x-60,285,120,145,dark[i],.67f,18);
@@ -471,8 +619,15 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
             if(ui&&s.page==0&&id>=30&&id<30+EffectCount){
                 // 总览页卡片：点击发出账号选中事件，不再切换原上游的假动效开关。
                 const int index=id-30;
-                if(index<static_cast<int>(ui->accounts.size()))
+                if(index<static_cast<int>(ui->accounts.size())){
                     emit(quota::UiEventType::AccountSelected,ui->accounts[index].id.c_str(),index);
+                    s.page=1;s.fade=0;
+                }
+            } else if(ui&&s.page==1&&id==110){
+                if(!ui->detail.consoleUrl.empty())
+                    emit(quota::UiEventType::OpenConsoleRequested,ui->detail.consoleUrl.c_str(),0);
+            } else if(ui&&s.page==2&&(id==120||id==121)){
+                emit(quota::UiEventType::HistoryRangeChanged,nullptr,id==120?7:30);
             } else {
                 int previousPage=s.page;
                 bool previousEnglish=o.english;
@@ -489,6 +644,10 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
                 if(id==70)emit(quota::UiEventType::ToggleChanged,"lockPosition",s.opt.fixed?1:0);
                 if(id==73)emit(quota::UiEventType::ResetRequested,nullptr,0);
                 if(id==14)emit(quota::UiEventType::AccountManageRequested,nullptr,0);
+                if(id==24){
+                    const char* target=(ui&&s.page!=0)?ui->selectedAccountId.c_str():"";
+                    emit(quota::UiEventType::RefreshRequested,target,0);
+                }
             }
         }
         s.Cancel();
@@ -555,6 +714,9 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
             if(s.held==20+i)b.dot(x,HeaderY,12,0xffe9ad,.17f);
             b.icon(i+5,x,HeaderY,0xd1dced,.86f);
         }
+        // 我方新增：刷新按钮（点击发 RefreshRequested，由 Kotlin 执行刷新）
+        if(s.held==24)b.dot(RefreshX,RefreshY,12,0xffe9ad,.17f);
+        b.icon(9,RefreshX,RefreshY,(ui&&ui->refreshing)?0xffe59c:0xd1dced,.86f);
         b.alpha*=smooth(s.fade);
         b.shift=(1-smooth(s.fade))*9;
         paintPage(b,s,ui);

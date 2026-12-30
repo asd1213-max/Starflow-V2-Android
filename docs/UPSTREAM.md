@@ -84,6 +84,29 @@
 - 阶段③未改动 `starflow/imgui/` 与 assets 素材；`app/src/main/cpp/ui_state/fake_ui_state.*` 保留供原生单测使用，但应用启动不再注入。
 - `build-native.ps1` 未纳入 Kotlin 构建（Kotlin 业务层通过 Gradle 构建）。
 
+阶段④（总览/详情/历史接真实数据）：
+
+| 文件 | 类型 | 改动内容与原因 |
+|---|---|---|
+| `app/src/main/java/.../data/db/QuotaRepository.kt` | 新增 | 刷新编排、快照/历史落库、最近错误与历史查询 |
+| `app/src/main/java/.../data/db/Daos.kt` | 修改 | 新增 `usage_records` 区间查询 `since()` |
+| `app/src/main/java/.../bridge/UiStatePublisher.kt` | 修改 | 生成总览/详情/历史 UiState；`refresh/select/setHistoryRange` |
+| `app/src/main/java/.../MainActivity.kt` | 修改 | 消费刷新/选账号/打开控制台/历史区间事件；打开外部控制台（仅 https）；悬停自动刷新 |
+| `app/src/main/java/.../ui/AccountDialogs.kt` | 修改 | 保存账号/新 Key 后立即刷新一次额度 |
+| `app/src/main/java/.../di/AppContainer.kt` | 修改 | 组装 `QuotaRepository` 并注入发布器 |
+| `app/src/main/cpp/ui_state/ui_state.h` | 修改 | 新增 `UiDetail/UiHistory` 结构与事件 `OpenConsoleRequested/HistoryRangeChanged` |
+| `app/src/main/cpp/ui_state/ui_state_json.cpp` | 修改 | 解析/序列化 detail/history 与新事件名 |
+| `app/src/main/cpp/platform/render_core.cpp` | 修改 | 合并思源黑体 CJK 回退字体（仅覆盖常用简体字） |
+| `app/src/main/cpp/starflow/starflow.cpp` | 修改 | 新增详情页/历史页绘制、顶栏刷新图标、7D/30D 与控制台按钮命中、事件上报；总览显示最后刷新/刷新中 |
+| `app/src/main/assets/SourceHanSansCN-Regular.otf`、`OFL-SourceHanSans.txt` | 新增 | CJK 回退字体与 OFL-1.1 许可证（未删改上游素材） |
+| `tests/native/ui_state_json_test.cpp` | 修改 | 补充详情/历史/新事件往返断言 |
+| `docs/ARCHITECTURE.md`、`docs/CHANGELOG.md` | 更新 | 阶段④协议、UI 与变更记录 |
+
+说明：
+
+- 阶段④新增开源字体素材属于“新增”而非替换，上游 `flow.otf` 及其余素材保持原样。
+- 阶段④界面验证使用调试库中的未加密测试数据（测试账号/快照/历史点），真实 Key 端到端仍未验证。
+
 ## 后续阶段填写规则
 
 每阶段结束时：

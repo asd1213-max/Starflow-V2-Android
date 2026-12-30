@@ -61,6 +61,7 @@ struct RenderCore::Impl {
     starflow::Resources resources;
     starflow::State state;
     std::vector<unsigned char> font;
+    std::vector<unsigned char> cjkFont;
 
     bool loadAsset(const char* name, std::vector<unsigned char>& out) {
         AAsset* asset = AAssetManager_open(assets, name, AASSET_MODE_STREAMING);
@@ -154,6 +155,15 @@ struct RenderCore::Impl {
             destroy();
             return false;
         }
+        // 我方新增：合并开源思源黑体作为 CJK 回退字体（上游 flow.otf 只保留原有文案子集），
+        // 仅覆盖常用简体字，保持原字体为主字体、不删改上游素材。
+        if (loadAsset("SourceHanSansCN-Regular.otf", cjkFont)) {
+            ImFontConfig cjkCfg;
+            cjkCfg.MergeMode = true;
+            cjkCfg.FontDataOwnedByAtlas = false;
+            io.Fonts->AddFontFromMemoryTTF(cjkFont.data(), static_cast<int>(cjkFont.size()), 28.f, &cjkCfg,
+                                           io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+        }
 
         std::vector<unsigned char> image;
         if (!loadAsset("sky.rgba", image) || image.size() != starflow::Bytes) {
@@ -194,6 +204,7 @@ struct RenderCore::Impl {
         platformBackend = rendererBackend = false;
         if (ImGui::GetCurrentContext()) ImGui::DestroyContext();
         font.clear();
+        cjkFont.clear();
         if (display != EGL_NO_DISPLAY) {
             GLuint textures[] = {
                 static_cast<GLuint>(resources.blue),
