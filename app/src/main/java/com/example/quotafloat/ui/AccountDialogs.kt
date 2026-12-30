@@ -70,6 +70,12 @@ class AccountDialogs(
         showEditor(null)
     }
 
+    fun showEditAccount(accountId: String) {
+        activity.runAsync({ container.accountRepository.findAccount(accountId) }) { result ->
+            result.getOrNull()?.let { showEditor(it) }
+        }
+    }
+
     private fun refreshManager() {
         val generation = ++managerGeneration
         activity.runAsync({ container.accountRepository.listAccounts() }) { result ->

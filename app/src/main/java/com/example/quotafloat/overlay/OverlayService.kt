@@ -6,12 +6,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -20,8 +24,9 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.Toast
@@ -30,19 +35,24 @@ import com.example.quotafloat.QuotaApp
 import com.example.quotafloat.R
 import com.example.quotafloat.bridge.NativeBridge
 import com.example.quotafloat.bridge.NativeEventDto
+import com.example.quotafloat.data.QuotaAlerts
+import com.example.quotafloat.data.model.AppSettings
 import com.example.quotafloat.di.AppContainer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlin.math.hypot
 
-// 悬浮窗前台服务：星章悬浮球（拖动/贴边/长按菜单）+ 展开的星流面板（SurfaceView + 独立 GL 线程）。
-class OverlayService : Service() {
+// 悬浮窗前台服务：BALL 悬浮球（零渲染）/ 全屏横屏星流面板；状态机集中管理切换。
+class OverlayService : Service(), OverlayStateMachine.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val json = Json {
@@ -53,25 +63,29 @@ class OverlayService : Service() {
         get() = (application as QuotaApp).container
 
     private lateinit var windowManager: WindowManager
+    private lateinit var stateMachine: OverlayStateMachine
     private var ballView: ImageView? = null
     private var ballParams: WindowManager.LayoutParams? = null
-    private var panelView: SurfaceView? = null
+    private var panelView: OverlayPanelView? = null
     private var panelParams: WindowManager.LayoutParams? = null
     private var renderThread: OverlayRenderThread? = null
-    private var panelVisible = false
-    private var positionLocked = false
-    private var hiddenByMenu = false
+    private var latestSettings: AppSettings? = null
     private var active = false
     private var screenW = 0
     private var screenH = 0
     private var ballSize = 0
     private var touchSlop = 0
+    private var positionLocked = false
+    private var hiddenByMenu = false
     private var longPressed = false
     private var moved = false
     private var downRawX = 0f
     private var downRawY = 0f
     private var startX = 0
     private var startY = 0
+    private var pendingAction: (() -> Unit)? = null
+    private var collapseFallback: Runnable? = null
+    private var consecutiveFailures = 0
 
     private val longPressRunnable = Runnable {
         longPressed = true
@@ -88,16 +102,25 @@ class OverlayService : Service() {
             handler.postDelayed(this, 100L)
         }
     }
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF && stateMachine.state != OverlayState.BALL) {
+                // 锁屏立即收起并释放渲染线程，避免锁屏后残留/耗电
+                stateMachine.forceBall()
+                removePanel()
+                addBall()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val dm = resources.displayMetrics
-        screenW = dm.widthPixels
-        screenH = dm.heightPixels
+        updateScreenMetrics()
         ballSize = dp(56)
         touchSlop = dp(6)
         createChannel()
+        stateMachine = OverlayStateMachine(this)
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return
@@ -105,7 +128,14 @@ class OverlayService : Service() {
         addBall()
         isRunning = true
         active = true
+        registerScreenReceiver()
         handler.post(pollRunnable)
+        scope.launch {
+            container.settingsRepository.settings.collect { settings ->
+                latestSettings = settings
+                applySettings(settings)
+            }
+        }
         scope.launch {
             try {
                 container.uiStatePublisher.publish()
@@ -115,11 +145,24 @@ class OverlayService : Service() {
                 Log.w(TAG, "publish state failed", e)
             }
         }
+        startPeriodicRefresh()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIF_ID, buildNotification())
-        if (intent?.action == ACTION_STOP || !Settings.canDrawOverlays(this)) {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_RESTORE -> {
+                if (Settings.canDrawOverlays(this) && stateMachine.state == OverlayState.BALL) {
+                    addBall()
+                }
+                return START_STICKY
+            }
+        }
+        if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -128,25 +171,85 @@ class OverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateScreenMetrics()
+        if (stateMachine.state == OverlayState.BALL) {
+            val view = ballView
+            val params = ballParams
+            if (view != null && params != null) {
+                params.x = params.x.coerceIn(0, (screenW - ballSize).coerceAtLeast(0))
+                params.y = params.y.coerceIn(0, (screenH - ballSize).coerceAtLeast(0))
+                try {
+                    windowManager.updateViewLayout(view, params)
+                } catch (_: Throwable) {
+                }
+                saveBallPosition()
+            }
+        } else {
+            panelView?.let { applyImmersive(it) }
+        }
+    }
+
     override fun onDestroy() {
         active = false
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(longPressRunnable)
         handler.removeCallbacks(hideRunnable)
-        hidePanel()
-        ballView?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (_: Throwable) {
-            }
-        }
-        ballView = null
+        collapseFallback?.let { handler.removeCallbacks(it) }
+        collapseFallback = null
+        unregisterScreenReceiver()
+        stateMachine.destroy()
+        removePanel()
+        removeBall()
         scope.cancel()
         isRunning = false
         super.onDestroy()
     }
 
+    // ---- 状态机回调 ----
+    override fun onExpandStart() {
+        showFullscreenPanel()
+    }
+
+    override fun onCollapseStart() {
+        if (panelView == null) {
+            handler.post { stateMachine.onFoldAnimationDone() }
+            return
+        }
+        collapseFallback?.let { handler.removeCallbacks(it) }
+        val fallback = Runnable {
+            if (stateMachine.state == OverlayState.COLLAPSING) stateMachine.onFoldAnimationDone()
+        }
+        collapseFallback = fallback
+        handler.postDelayed(fallback, 900L)
+        val thread = renderThread
+        if (thread != null) {
+            thread.requestCollapse { stateMachine.onFoldAnimationDone() }
+        } else {
+            handler.postDelayed({ stateMachine.onFolderDoneSafe() }, 150L)
+        }
+    }
+
+    override fun onCollapseEnd() {
+        collapseFallback?.let { handler.removeCallbacks(it) }
+        collapseFallback = null
+        removePanel()
+        addBall()
+        val action = pendingAction
+        pendingAction = null
+        action?.invoke()
+    }
+
+    private fun OverlayStateMachine.onFolderDoneSafe() {
+        if (state == OverlayState.COLLAPSING) onFoldAnimationDone()
+    }
+
+    // ---- 悬浮球 ----
     private fun addBall() {
+        if (ballView != null || !Settings.canDrawOverlays(this)) return
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        positionLocked = prefs.getBoolean("locked", false)
         val view = ImageView(this).apply {
             setImageResource(R.drawable.ic_starflow)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -158,6 +261,8 @@ class OverlayService : Service() {
             setPadding(dp(9), dp(9), dp(9), dp(9))
             contentDescription = "星额浮窗"
         }
+        val savedX = prefs.getInt("ball_x", Int.MIN_VALUE)
+        val savedY = prefs.getInt("ball_y", Int.MIN_VALUE)
         val params = WindowManager.LayoutParams(
             ballSize,
             ballSize,
@@ -166,8 +271,10 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (screenW - ballSize - dp(12)).coerceAtLeast(0)
-            y = screenH / 3
+            x = if (savedX == Int.MIN_VALUE) (screenW - ballSize - dp(12)).coerceAtLeast(0)
+            else savedX.coerceIn(0, (screenW - ballSize).coerceAtLeast(0))
+            y = if (savedY == Int.MIN_VALUE) screenH / 3
+            else savedY.coerceIn(0, (screenH - ballSize).coerceAtLeast(0))
         }
         view.setOnTouchListener { _, event -> handleBallTouch(event, view, params) }
         try {
@@ -179,6 +286,26 @@ class OverlayService : Service() {
         }
         ballView = view
         ballParams = params
+    }
+
+    private fun removeBall() {
+        saveBallPosition()
+        val view = ballView ?: return
+        ballView = null
+        ballParams = null
+        try {
+            windowManager.removeView(view)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun saveBallPosition() {
+        val params = ballParams ?: return
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt("ball_x", params.x)
+            .putInt("ball_y", params.y)
+            .putBoolean("locked", positionLocked)
+            .apply()
     }
 
     private fun handleBallTouch(event: MotionEvent, view: View, params: WindowManager.LayoutParams): Boolean {
@@ -222,8 +349,9 @@ class OverlayService : Service() {
                         } catch (_: Throwable) {
                         }
                     }
+                    saveBallPosition()
                 } else if (event.actionMasked == MotionEvent.ACTION_UP) {
-                    togglePanel()
+                    stateMachine.onBallClicked()
                 }
                 return true
             }
@@ -243,10 +371,12 @@ class OverlayService : Service() {
                 when (which) {
                     0 -> {
                         positionLocked = !positionLocked
+                        saveBallPosition()
                         Toast.makeText(this, if (positionLocked) "位置已锁定" else "位置已解锁", Toast.LENGTH_SHORT).show()
                     }
                     1 -> {
-                        hidePanel()
+                        stateMachine.forceBall()
+                        removePanel()
                         ballView?.visibility = View.GONE
                         hiddenByMenu = true
                         handler.removeCallbacks(hideRunnable)
@@ -264,63 +394,125 @@ class OverlayService : Service() {
         }
     }
 
-    private fun togglePanel() {
-        if (panelVisible) hidePanel() else showPanel()
-    }
-
-    private fun showPanel() {
-        if (panelVisible || !Settings.canDrawOverlays(this)) return
-        val width = (screenW * 0.94f).toInt().coerceAtLeast(dp(300))
-        val height = (width * 0.5f).toInt().coerceAtMost((screenH * 0.8f).toInt()).coerceAtLeast(dp(170))
-        val view = SurfaceView(this).apply {
+    // ---- 全屏横屏面板 ----
+    private fun showFullscreenPanel() {
+        if (panelView != null || !Settings.canDrawOverlays(this)) {
+            if (panelView == null) {
+                stateMachine.forceBall()
+                addBall()
+            }
+            return
+        }
+        updateScreenMetrics()
+        saveBallPosition()
+        removeBall()
+        val view = OverlayPanelView(this).apply {
             setZOrderOnTop(true)
-            setBackgroundColor(Color.TRANSPARENT)
-            isClickable = true
-            holder.setFormat(PixelFormat.TRANSLUCENT)
+            setBackgroundColor(0xFF071022.toInt())
+            isFocusable = true
+            isFocusableInTouchMode = true
+            holder.setFormat(PixelFormat.OPAQUE)
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
+                    applyImmersive(this@apply)
                     startRenderThread(holder.surface)
                 }
 
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
                     renderThread?.resize(w, h)
+                    applyImmersive(this@apply)
                 }
 
                 override fun surfaceDestroyed(holder: SurfaceHolder) {
                     stopRenderThread()
                 }
             })
+            onBackPressed = { stateMachine.requestCollapse() }
             setOnTouchListener { _, event -> handlePanelTouch(event) }
         }
+        val settings = latestSettings
         val params = WindowManager.LayoutParams(
-            width,
-            height,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.OPAQUE,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = ((screenW - width) / 2).coerceAtLeast(0)
-            y = ((screenH - height) / 2).coerceAtLeast(0)
+            x = 0
+            y = 0
+            screenOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            if (Build.VERSION.SDK_INT >= 30) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            alpha = (settings?.overlayOpacity ?: 1f).coerceIn(0.3f, 1f)
+            if (settings?.preventScreenshot == true) {
+                flags = flags or WindowManager.LayoutParams.FLAG_SECURE
+            }
         }
         try {
             windowManager.addView(view, params)
         } catch (e: Throwable) {
-            Log.w(TAG, "add overlay panel failed", e)
+            Log.w(TAG, "add fullscreen panel failed", e)
+            stateMachine.forceBall()
+            addBall()
             return
         }
         panelView = view
         panelParams = params
-        panelVisible = true
+        view.requestFocus()
+        view.post { applyImmersive(view) }
+        view.postDelayed({ applyImmersive(view) }, 300L)
     }
 
-    private fun hidePanel() {
-        val view = panelView ?: return
-        panelVisible = false
+    private fun removePanel() {
+        collapseFallback?.let { handler.removeCallbacks(it) }
+        collapseFallback = null
+        val view = panelView
         panelView = null
+        panelParams = null
         stopRenderThread()
+        if (view != null) {
+            try {
+                windowManager.removeView(view)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun applyImmersive(view: View) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val controller = view.windowInsetsController
+            controller?.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+        } else {
+            @Suppress("DEPRECATION")
+            view.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                )
+        }
+    }
+
+    private fun applySettings(settings: AppSettings) {
+        val view = panelView ?: return
+        val params = panelParams ?: return
+        params.alpha = settings.overlayOpacity.coerceIn(0.3f, 1f)
+        params.flags = if (settings.preventScreenshot) {
+            params.flags or WindowManager.LayoutParams.FLAG_SECURE
+        } else {
+            params.flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
+        }
+        view.alpha = settings.overlayOpacity.coerceIn(0.3f, 1f)
         try {
-            windowManager.removeView(view)
+            windowManager.updateViewLayout(view, params)
         } catch (_: Throwable) {
         }
     }
@@ -344,7 +536,6 @@ class OverlayService : Service() {
 
     private fun handlePanelTouch(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_MOVE) {
-            // 多指时逐个上报，由原生层只接受主指针
             for (i in 0 until event.pointerCount) {
                 renderThread?.touch(1, event.getX(i), event.getY(i), event.getPointerId(i))
             }
@@ -362,6 +553,7 @@ class OverlayService : Service() {
         return true
     }
 
+    // ---- 事件消费 ----
     private fun pollEvents() {
         val raw = try {
             NativeBridge.nativePollEvents()
@@ -377,7 +569,18 @@ class OverlayService : Service() {
         for (event in events) {
             when (event.type) {
                 "refresh_requested" -> scope.launch {
-                    container.uiStatePublisher.refresh(event.target.ifBlank { null })
+                    val ok = try {
+                        container.uiStatePublisher.refresh(event.target.ifBlank { null })
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        false
+                    }
+                    if (ok) consecutiveFailures = 0 else consecutiveFailures++
+                    try {
+                        QuotaAlerts.checkAndNotify(this@OverlayService, container, container.settingsRepository.settings.first())
+                    } catch (_: Throwable) {
+                    }
                 }
                 "account_selected" -> scope.launch {
                     container.uiStatePublisher.selectAccount(event.target)
@@ -386,19 +589,57 @@ class OverlayService : Service() {
                     container.uiStatePublisher.setHistoryRange(event.value.toInt())
                 }
                 "open_console_requested" -> openConsole(event.target)
-                "overlay_hide_requested" -> hidePanel()
-                "account_manage_requested" -> openApp()
+                "overlay_hide_requested" -> stateMachine.requestCollapse()
+                "settings_changed" -> handleSettingsEvent(event.target, event.value)
+                "account_add_requested" -> requestCollapseAndOpen {
+                    openApp(add = true)
+                }
+                "account_manage_requested" -> requestCollapseAndOpen {
+                    val editId = event.target.takeIf { it.isNotBlank() }
+                    openApp(manage = editId == null, editId = editId)
+                }
                 else -> Unit
             }
         }
     }
 
-    private fun openApp() {
+    private fun handleSettingsEvent(target: String, value: Double) {
+        scope.launch {
+            when (target) {
+                "refreshInterval" -> container.settingsRepository.setRefreshIntervalMinutes(value.toInt())
+                "overlayOpacity" -> container.settingsRepository.setOverlayOpacity(value.toFloat())
+                "bootAutoStart" -> container.settingsRepository.setBootAutoStart(value != 0.0)
+                "preventScreenshot" -> container.settingsRepository.setPreventScreenshot(value != 0.0)
+                "introAnimation" -> container.settingsRepository.setIntroAnimation(value != 0.0)
+                "alertThreshold" -> container.settingsRepository.setAlertThresholdPercent(value.toFloat())
+                "alertEnabled" -> container.settingsRepository.setAlertEnabled(value != 0.0)
+            }
+            try {
+                container.uiStatePublisher.publish()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun requestCollapseAndOpen(action: () -> Unit) {
+        if (stateMachine.state == OverlayState.BALL) {
+            action()
+            return
+        }
+        pendingAction = action
+        if (!stateMachine.requestCollapse()) {
+            pendingAction = null
+        }
+    }
+
+    private fun openApp(manage: Boolean = false, add: Boolean = false, editId: String? = null) {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (manage) intent.putExtra("open_account_manager", true)
+        if (add) intent.putExtra("add_account", true)
+        if (editId != null) intent.putExtra("edit_account_id", editId)
         try {
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
+            startActivity(intent)
         } catch (e: Throwable) {
             Log.w(TAG, "open app failed", e)
         }
@@ -410,6 +651,66 @@ class OverlayService : Service() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Throwable) {
             Log.w(TAG, "open console failed", e)
+        }
+    }
+
+    // ---- 定期刷新（前台服务）+ 失败指数退避 ----
+    private fun startPeriodicRefresh() {
+        scope.launch {
+            while (active) {
+                delay(15_000L)
+                val settings = latestSettings ?: continue
+                val minutes = settings.refreshIntervalMinutes
+                if (minutes <= 0) continue
+                val baseMs = minutes * 60_000L
+                val backoff = 1L shl consecutiveFailures.coerceAtMost(4)
+                val intervalMs = (baseMs * backoff).coerceAtMost(60 * 60_000L)
+                val accounts = container.accountRepository.listAccounts().filter { it.enabled }
+                if (accounts.isEmpty()) continue
+                val latest = accounts.mapNotNull { container.quotaRepository.latestFetchedAt(it.id) }.maxOrNull() ?: 0L
+                if (System.currentTimeMillis() - latest < intervalMs) continue
+                val ok = try {
+                    container.uiStatePublisher.refresh(null)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    false
+                }
+                if (ok) consecutiveFailures = 0 else consecutiveFailures++
+                try {
+                    QuotaAlerts.checkAndNotify(this@OverlayService, container, container.settingsRepository.settings.first())
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun updateScreenMetrics() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            screenW = bounds.width()
+            screenH = bounds.height()
+        } else {
+            val dm = resources.displayMetrics
+            screenW = dm.widthPixels
+            screenH = dm.heightPixels
+        }
+    }
+
+    private fun registerScreenReceiver() {
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(screenReceiver, filter)
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (_: Throwable) {
         }
     }
 
@@ -427,6 +728,11 @@ class OverlayService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val restoreIntent = PendingIntent.getService(
+            this, 2,
+            Intent(this, OverlayService::class.java).setAction(ACTION_RESTORE),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val stopIntent = PendingIntent.getService(
             this, 1,
             Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
@@ -435,7 +741,7 @@ class OverlayService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_starflow)
             .setContentTitle("星额浮窗正在运行")
-            .setContentText("点按打开应用，点悬浮球展开面板")
+            .setContentText("点按打开应用，点悬浮球全屏展开")
             .setOngoing(true)
             .setContentIntent(openIntent)
             .addAction(
@@ -443,6 +749,13 @@ class OverlayService : Service() {
                     android.R.drawable.ic_menu_close_clear_cancel,
                     "关闭悬浮窗",
                     stopIntent,
+                ).build(),
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_menu_revert,
+                    "恢复悬浮球",
+                    restoreIntent,
                 ).build(),
             )
             .build()
@@ -453,8 +766,10 @@ class OverlayService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.example.quotafloat.overlay.STOP"
+        const val ACTION_RESTORE = "com.example.quotafloat.overlay.RESTORE"
         private const val CHANNEL_ID = "quota_overlay"
         private const val NOTIF_ID = 1001
+        private const val PREFS = "overlay_prefs"
         private const val TAG = "QuotaFloat"
 
         @Volatile

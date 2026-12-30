@@ -1,6 +1,8 @@
 package com.example.quotafloat.overlay
 
 import android.content.res.AssetManager
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import com.example.quotafloat.bridge.NativeOverlay
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -16,6 +18,10 @@ class OverlayRenderThread(
     @Volatile private var running = true
     @Volatile private var pendingWidth = 0
     @Volatile private var pendingHeight = 0
+    @Volatile private var collapseRequested = false
+    private var collapsing = false
+    private var collapseCallback: (() -> Unit)? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun resize(width: Int, height: Int) {
         pendingWidth = width
@@ -28,6 +34,11 @@ class OverlayRenderThread(
 
     fun shutdown() {
         running = false
+    }
+
+    fun requestCollapse(onFolded: () -> Unit) {
+        collapseCallback = onFolded
+        collapseRequested = true
     }
 
     override fun run() {
@@ -51,6 +62,11 @@ class OverlayRenderThread(
                     val cmd = touches.poll() ?: break
                     NativeOverlay.nativeTouch(handle, cmd.action, cmd.x, cmd.y, cmd.pointerId)
                 }
+                if (collapseRequested) {
+                    collapseRequested = false
+                    collapsing = true
+                    NativeOverlay.nativeSetClosed(handle, true)
+                }
                 val now = System.nanoTime()
                 var dt = (now - last) / 1_000_000_000f
                 last = now
@@ -61,11 +77,20 @@ class OverlayRenderThread(
                     -1f
                 }
                 if (result < 0f) break
+                if (collapsing && NativeOverlay.nativeFoldDone(handle)) {
+                    collapsing = false
+                    val callback = collapseCallback
+                    collapseCallback = null
+                    mainHandler.post { callback?.invoke() }
+                }
                 Thread.sleep(4)
             }
         } catch (e: InterruptedException) {
             // 正常退出
         } finally {
+            val pending = collapseCallback
+            collapseCallback = null
+            if (pending != null) mainHandler.post { pending.invoke() }
             try {
                 NativeOverlay.nativeDestroy(handle)
             } catch (_: Throwable) {

@@ -14,11 +14,13 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.example.quotafloat.data.DashboardMath
+import com.example.quotafloat.data.QuotaAlerts
 import com.example.quotafloat.data.model.Account
 import com.example.quotafloat.data.model.QuotaSnapshot
 import com.example.quotafloat.di.AppContainer
@@ -76,11 +78,49 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.btnAdd).setOnClickListener { dialogs.showAddAccount() }
         findViewById<Button>(R.id.btnManage).setOnClickListener { dialogs.showAccountManager() }
         btnOverlay.setOnClickListener { toggleOverlay() }
+        if (!getSharedPreferences("app_prefs", MODE_PRIVATE).getBoolean("onboarding_done", false)) {
+            startActivity(Intent(this, GuideActivity::class.java))
+        }
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        val add = intent.getBooleanExtra("add_account", false)
+        val manage = intent.getBooleanExtra("open_account_manager", false)
+        val editId = intent.getStringExtra("edit_account_id")
+        if (!add && !manage && editId == null) return
+        intent.removeExtra("add_account")
+        intent.removeExtra("open_account_manager")
+        intent.removeExtra("edit_account_id")
+        val action: () -> Unit = when {
+            editId != null -> { { dialogs.showEditAccount(editId) } }
+            add -> { { dialogs.showAddAccount() } }
+            else -> { { dialogs.showAccountManager() } }
+        }
+        window.decorView.post(action)
     }
 
     override fun onResume() {
         super.onResume()
         updateOverlayButton()
+        scope.launch {
+            try {
+                val settings = container.settingsRepository.settings.first()
+                if (settings.preventScreenshot) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            } catch (_: Throwable) {
+            }
+        }
         scope.launch {
             try {
                 container.uiStatePublisher.publish()
@@ -224,6 +264,10 @@ class MainActivity : Activity() {
         scope.launch {
             try {
                 container.uiStatePublisher.refresh(targetAccountId)
+                try {
+                    QuotaAlerts.checkAndNotify(this@MainActivity, container, container.settingsRepository.settings.first())
+                } catch (_: Throwable) {
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

@@ -442,6 +442,39 @@ bool parseHistory(const Json& root, UiHistory& out, std::string& error) {
     return true;
 }
 
+bool parseSettings(const Json& root, UiSettings& out, std::string& error) {
+    const Json* s = objectField(root, "settings");
+    if (!s) {
+        out = UiSettings{};
+        return true;
+    }
+    UiSettings settings;
+    settings.present = true;
+    if (const Json* v = s->find("refreshIntervalMinutes"); v && v->type == Json::Type::Number) {
+        settings.refreshIntervalMinutes = std::clamp(static_cast<int>(v->number), 0, 1440);
+    }
+    if (const Json* v = s->find("alertThresholdPercent"); v && v->type == Json::Type::Number) {
+        settings.alertThresholdPercent = std::clamp(v->number, 0.0, 100.0);
+    }
+    if (const Json* v = s->find("alertEnabled"); v && v->type == Json::Type::Bool) {
+        settings.alertEnabled = v->boolean;
+    }
+    if (const Json* v = s->find("overlayOpacity"); v && v->type == Json::Type::Number) {
+        settings.overlayOpacity = std::clamp(v->number, 0.3, 1.0);
+    }
+    if (const Json* v = s->find("bootAutoStart"); v && v->type == Json::Type::Bool) {
+        settings.bootAutoStart = v->boolean;
+    }
+    if (const Json* v = s->find("preventScreenshot"); v && v->type == Json::Type::Bool) {
+        settings.preventScreenshot = v->boolean;
+    }
+    if (const Json* v = s->find("introAnimation"); v && v->type == Json::Type::Bool) {
+        settings.introAnimation = v->boolean;
+    }
+    out = settings;
+    return true;
+}
+
 std::string escapeJson(const std::string& value) {
     std::string out;
     out.reserve(value.size() + 2);
@@ -541,6 +574,7 @@ bool parseUiStateJson(const std::string& json, UiState& out, std::string* error)
     }
     if (!parseDetail(root, state.detail, err)) return false;
     if (!parseHistory(root, state.history, err)) return false;
+    if (!parseSettings(root, state.settings, err)) return false;
 
     out = std::move(state);
     return true;
@@ -624,6 +658,24 @@ std::string uiStateToJson(const UiState& state) {
     } else {
         out += "null";
     }
+    out += ",\"settings\":";
+    if (state.settings.present) {
+        const UiSettings& s = state.settings;
+        out += "{\"refreshIntervalMinutes\":" + std::to_string(s.refreshIntervalMinutes);
+        out += ",\"alertThresholdPercent\":" + numberToString(s.alertThresholdPercent);
+        out += ",\"alertEnabled\":";
+        out += s.alertEnabled ? "true" : "false";
+        out += ",\"overlayOpacity\":" + numberToString(s.overlayOpacity);
+        out += ",\"bootAutoStart\":";
+        out += s.bootAutoStart ? "true" : "false";
+        out += ",\"preventScreenshot\":";
+        out += s.preventScreenshot ? "true" : "false";
+        out += ",\"introAnimation\":";
+        out += s.introAnimation ? "true" : "false";
+        out += "}";
+    } else {
+        out += "null";
+    }
     out += "}";
     return out;
 }
@@ -646,6 +698,7 @@ const char* eventTypeName(UiEventType type) {
     case UiEventType::AccountManageRequested: return "account_manage_requested";
     case UiEventType::OpenConsoleRequested: return "open_console_requested";
     case UiEventType::HistoryRangeChanged: return "history_range_changed";
+    case UiEventType::AccountAddRequested: return "account_add_requested";
     }
     return "unknown";
 }

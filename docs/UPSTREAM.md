@@ -129,6 +129,30 @@
 - 阶段⑤起启动入口为常规 Kotlin `MainActivity`；上游 `main.cpp` 的 NativeActivity 代码仍保留并可编译，但不再在 Manifest 中注册/启动，星流面板仅由悬浮窗 `SurfaceView` 渲染（避免两个 ImGui 上下文冲突）。
 - 悬浮窗使用上游星流 UI 与新增的中文文案/思源黑体回退字体；上游素材未删改。
 
+成品轮（全屏横屏浮窗 + 剩余功能）：
+
+| 文件 | 类型 | 改动内容与原因 |
+|---|---|---|
+| `app/src/main/cpp/starflow/starflow.h` | 修改 | `State` 新增设置页本地字段、`tab[5]`（五页导航） |
+| `app/src/main/cpp/starflow/starflow.cpp` | 修改 | 五页导航（第 5 页账号管理）、设置页/账号页/历史告警阈值绘制、设置事件上报、收起动画状态字段复用；沿用上游绘制核心与素材 |
+| `app/src/main/cpp/ui_state/ui_state.h` | 修改 | 新增 `UiSettings`、`AccountAddRequested` |
+| `app/src/main/cpp/ui_state/ui_state_json.cpp` | 修改 | 解析/序列化 settings、新增事件名 |
+| `app/src/main/cpp/platform/render_core.h/.cpp` | 修改 | 新增 `setPanelClosed`/`panelFoldDone`（收起动画由原生驱动） |
+| `app/src/main/cpp/bridge/jni_bridge.cpp` | 修改 | NativeOverlay 新增 `nativeSetClosed`/`nativeFoldDone`；全屏模式不启用透明背景 |
+| `app/src/main/java/.../overlay/OverlayService.kt`、`OverlayStateMachine.kt`、`OverlayPanelView.kt`、`OverlayRenderThread.kt` | 新增/修改 | 四态状态机、全屏横屏窗口、返回键拦截、悬浮球位置记忆、锁屏收起、设置应用、事件消费、定期刷新 |
+| `app/src/main/java/.../data/provider/{zhipu,moonshot,siliconflow,openrouter}/**`、`ProviderCommon.kt`、`di/AppContainer.kt` | 新增/修改 | 其余平台适配器与注册表接入 |
+| `app/src/main/java/.../data/{DashboardMath,QuotaAlerts}.kt`、`work/RefreshWorker.kt`、`receiver/BootReceiver.kt`、`GuideActivity.kt` | 新增 | 共享展示计算、低额度告警、WorkManager 兜底、开机自启、首次引导 |
+| `app/src/main/java/.../MainActivity.kt`、`ui/AccountDialogs.kt`、`ui/HistoryDialog.kt`、`ui/LineChartView.kt`、`data/settings/SettingsRepository.kt`、`bridge/UiStatePublisher.kt` | 修改/新增 | 中文主界面、账号/历史对话框、设置项与推送、全屏刷新返回结果 |
+| `app/src/main/res/layout/*.xml`、`res/drawable/*.xml` | 新增 | 主界面/账号卡片/详情/历史/引导页布局与背景 |
+| `build.gradle`、`gradle.properties`、`app/build.gradle`、`gradlew*`、`gradle/wrapper/*`、`keystore.properties.example`、`app/proguard-rules.pro`、`.gitignore` | 修改/新增 | Kotlin/KSP/WorkManager 依赖、Release 签名模板、Gradle Wrapper、混淆保留规则 |
+| `app/src/test/java/.../ProviderAdaptersTest.kt`、`fixtures/{zhipu,moonshot,siliconflow,openrouter}/**` | 新增 | 其余平台脱敏 fixtures 与成功/401/429/畸形单测 |
+| `README.md`、`docs/PROVIDER_GUIDE.md`、`docs/ARCHITECTURE.md`、`docs/CHANGELOG.md` | 更新/新增 | 成品文档 |
+
+说明：
+
+- 成品轮仍复用上游 Starflow 绘制核心与素材，未替换 UI 框架；新增的文件多为业务层/原生窗口集成。
+- 全屏横屏当前采用首选方案（WindowManager overlay + `screenOrientation`），尚未在 ColorOS 真机完成横屏覆盖验证；如系统忽略该参数，需要切换为透明 Activity 备选方案。
+
 ## 后续阶段填写规则
 
 每阶段结束时：

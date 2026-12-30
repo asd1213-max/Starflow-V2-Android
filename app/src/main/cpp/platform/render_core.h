@@ -31,6 +31,9 @@ public:
     void destroy();
     // 我方新增：悬浮窗模式 —— 透明背景且不绘制整屏壁纸，窗口只显示星流面板本身
     void setTransparentBackground(bool transparent);
+    // 我方新增：悬浮窗收起动画控制（复用 Starflow 原有 fold 时间轴）
+    void setPanelClosed(bool closed);
+    bool panelFoldDone() const;
 
     bool ready() const;
     int width() const;

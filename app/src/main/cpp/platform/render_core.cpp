@@ -54,6 +54,7 @@ struct RenderCore::Impl {
     bool platformBackend = false;
     bool rendererBackend = false;
     bool transparent = false;
+    int eglFormat = 0;
 
     int width = 0;
     int height = 0;
@@ -129,6 +130,7 @@ struct RenderCore::Impl {
             return false;
         }
         ANativeWindow_setBuffersGeometry(window, 0, 0, format);
+        eglFormat = format;
         const EGLint contextAttrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
         context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttrs);
         surface = eglCreateWindowSurface(display, config, window, nullptr);
@@ -225,6 +227,7 @@ struct RenderCore::Impl {
         window = nullptr;
         assets = nullptr;
         width = height = 0;
+        eglFormat = 0;
     }
 
     bool frame(float dt) {
@@ -274,9 +277,12 @@ bool RenderCore::init(ANativeWindow* window, AAssetManager* assets) {
 }
 
 void RenderCore::resize(int width, int height) {
-    if (width > 0 && height > 0) {
-        impl_->width = width;
-        impl_->height = height;
+    if (width <= 0 || height <= 0) return;
+    impl_->width = width;
+    impl_->height = height;
+    // 我方修改：旋转/窗口尺寸变化时同步 ANativeWindow 缓冲几何，避免 SurfaceFlinger 按旧竖屏尺寸拒绝缓冲导致黑屏
+    if (impl_->ready && impl_->window) {
+        ANativeWindow_setBuffersGeometry(impl_->window, width, height, impl_->eglFormat);
     }
 }
 
@@ -314,6 +320,14 @@ void RenderCore::destroy() {
 
 void RenderCore::setTransparentBackground(bool transparent) {
     impl_->transparent = transparent;
+}
+
+void RenderCore::setPanelClosed(bool closed) {
+    impl_->state.closed = closed;
+}
+
+bool RenderCore::panelFoldDone() const {
+    return impl_->state.fold >= 0.995f;
 }
 
 bool RenderCore::ready() const {

@@ -15,4 +15,6 @@ object NativeOverlay {
     external fun nativeTouch(handle: Long, action: Int, x: Float, y: Float, pointerId: Int)
     external fun nativeRender(handle: Long, dt: Float): Float
     external fun nativeDestroy(handle: Long)
+    external fun nativeSetClosed(handle: Long, closed: Boolean)
+    external fun nativeFoldDone(handle: Long): Boolean
 }

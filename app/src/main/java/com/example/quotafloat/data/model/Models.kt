@@ -81,4 +81,8 @@ data class AppSettings(
     val alertThresholdPercent: Float = 15f,
     val english: Boolean = true,
     val palette: Int = 0,
+    val overlayOpacity: Float = 1f,
+    val bootAutoStart: Boolean = false,
+    val preventScreenshot: Boolean = false,
+    val introAnimation: Boolean = true,
 )

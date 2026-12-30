@@ -47,6 +47,8 @@ constexpr float TrackX=716, TrackW=219;
 constexpr float RefreshX=1013, RefreshY=HeaderY;
 constexpr float ConsoleX=848, ConsoleY=274, ConsoleW=140, ConsoleH=24;
 constexpr float RangeX=893, RangeY=274, RangeW=44, RangeH=24, RangeGap=8;
+constexpr float AddBtnX=868, AddBtnY=272, AddBtnW=120, AddBtnH=26;
+constexpr float AlertSliderY=428;
 
 void glint(ImDrawList* d,V o,float sz,Col color){
     V pts[8];for(int i=0;i<8;i++){
@@ -323,9 +325,24 @@ int locate(V a,int page,bool closed){
         if(a.x>=RangeX&&a.x<RangeX+RangeW)return 120;
         if(a.x>=RangeX+RangeW+RangeGap&&a.x<RangeX+2*RangeW+RangeGap)return 121;
     }
+    if(page==2&&a.x>=TrackX-10&&a.x<TrackX+TrackW+10&&a.y>=AlertSliderY-12&&a.y<AlertSliderY+12)
+        return 130;
+    if(page==3){
+        if(a.x>=TrackX-10&&a.x<TrackX+TrackW+10&&a.y>=280&&a.y<346)
+            return a.y<314?140:141;
+        if(a.x>=940&&a.x<992){
+            if(a.y>=342&&a.y<370)return 150;
+            if(a.y>=372&&a.y<400)return 151;
+            if(a.y>=402&&a.y<430)return 152;
+            if(a.y>=432&&a.y<460)return 153;
+        }
+    }
+    if(page==4){
+        if(a.x>=AddBtnX&&a.x<AddBtnX+AddBtnW&&a.y>=AddBtnY&&a.y<AddBtnY+AddBtnH)return 160;
+        if(a.x>=574&&a.x<990&&a.y>=300&&a.y<460)return 161+int((a.y-300)/32);
+    }
     if(a.x>=GridX&&a.x<GridX+3*ColW&&a.y>=GridY-1&&a.y<GridY+5*RowH+1){
         if(page==0)return 30+std::clamp(int((a.y-GridY)/RowH),0,4)*3+int((a.x-GridX)/ColW);
-        if(page==3)return 70+std::clamp(int((a.y-GridY)/40),0,3);
     }
     if(a.x>355&&a.x<1042&&a.y>187&&a.y<492)return 100;
     return -1;
@@ -333,8 +350,8 @@ int locate(V a,int page,bool closed){
 void action(State&s,int id){
     Options&o=s.opt;
     if(id>=10&&id<14&&s.page!=id-10){s.page=id-10;s.fade=0;}
-    // 我方修改：第 5 个导航项改为「账号管理」入口（只发事件，不在原生层做业务）
-    // 不再切换 o.zoom。
+    // 我方修改：第 5 个导航项映射为第 5 个页面（账号管理）
+    if(id==14&&s.page!=4){s.page=4;s.fade=0;}
     if(id==20)o.palette=(o.palette+1)%3;
     if(id==21||id==71)o.english=!o.english;
     if(id==22||id==72)s.dx=s.dy=0;
@@ -343,6 +360,10 @@ void action(State&s,int id){
     if(id>=60&&id<63)o.palette=id-60;
     if(id==70)o.fixed=!o.fixed;
     if(id==73){o=Options{};s.dx=s.dy=0;s.page=0;s.fade=0;}
+    if(id==150)s.bootAutoStart=!s.bootAutoStart;
+    if(id==151)s.preventScreenshot=!s.preventScreenshot;
+    if(id==152)s.introAnimation=!s.introAnimation;
+    if(id==153)s.alertEnabled=!s.alertEnabled;
 }
 // 我方新增：总览页账号卡片网格，数据来自 Kotlin 推送的 UiState。
 void paintAccounts(Panel&b,State&s,const quota::UiState& ui){
@@ -447,7 +468,7 @@ void paintHistory(Panel&b,State&s,const quota::UiState&ui){
     };
     range(RangeX,7,h.rangeDays==7);
     range(RangeX+RangeW+RangeGap,30,h.rangeDays==30);
-    float left=575,right=985,top=316,bottom=396;
+    float left=575,right=985,top=306,bottom=378;
     b.box(left,top,right-left,bottom-top,0x030c25,.32f,12);
     for(int i=0;i<=3;i++){
         float gy=top+(bottom-top)*i/3.f;
@@ -477,7 +498,7 @@ void paintHistory(Panel&b,State&s,const quota::UiState&ui){
     } else {
         b.text((left+right)*.5f,(top+bottom)*.5f,o.english?"Not enough data for chart":"数据不足，暂无可绘制曲线",12,0xa9bdd8,.85f,.5f,360);
     }
-    float sy=410;
+    float sy=392;
     if(!h.hasAverage){
         b.text(GridX+8,sy,o.english?"Not enough data to estimate daily usage":"数据不足，暂无法计算日均消耗与预计可用天数",11,0xa9bdd8,.85f,0,424);
     } else if(h.averagePerDay<=0.0){
@@ -488,14 +509,103 @@ void paintHistory(Panel&b,State&s,const quota::UiState&ui){
         b.text(GridX+8,sy,line,12,label,.92f,0,260);
         if(h.hasEstimate){
             std::snprintf(line,sizeof(line),"%s %.1f %s",o.english?"Est. days":"预计可用",h.estimatedDaysRemaining,o.english?"days":"天");
-            b.text(GridX+8,sy+18,line,12,0xffdf99,1,0,280);
+            b.text(GridX+8,sy+16,line,12,0xffdf99,1,0,280);
         } else {
-            b.text(GridX+8,sy+18,o.english?"Balance is not decreasing":"余额未下降，暂不估算",11,0xa9bdd8,.8f,0,300);
+            b.text(GridX+8,sy+16,o.english?"Balance is not decreasing":"余额未下降，暂不估算",11,0xa9bdd8,.8f,0,300);
         }
     }
+    // 告警阈值滑条（0~50%）
+    float threshold=s.alertThreshold;
+    float ratio=std::clamp(threshold/50.f,0.f,1.f);
+    float tx=TrackX+TrackW*ratio;
+    b.text(579,AlertSliderY,o.english?"Alert threshold":"告警阈值",13,label);
+    b.box(TrackX,AlertSliderY-1.6f,TrackW,3.2f,0x718ec7,.61f,1.6f);
+    if(ratio>0)b.box(TrackX,AlertSliderY-1.6f,TrackW*ratio,3.2f,0xf4c373,1,1.6f);
+    halo(b.d,b.p(tx,AlertSliderY),b.scale*13,0xf7c368,b.alpha*.45f);
+    b.dot(tx,AlertSliderY,s.slider==6?7.2f:5.4f,0xffe9a9);
+    char thresholdText[16];
+    std::snprintf(thresholdText,sizeof(thresholdText),"%.0f%%",threshold);
+    b.text(989,AlertSliderY,thresholdText,12,0xffdf99,1,1);
     char meta[96];
     std::snprintf(meta,sizeof(meta),"%s %dD  %s %d",o.english?"Range":"区间",h.rangeDays,o.english?"Points":"数据点",n);
-    b.text(GridX+8,450,meta,10,0xa9bdd8,.75f,0,320);
+    b.text(GridX+8,448,meta,10,0xa9bdd8,.75f,0,320);
+}
+// 我方新增：第 4 个内容页 —— 自动刷新/浮窗设置。
+void paintSettings(Panel&b,State&s,const quota::UiState&ui){
+    const Options&o=s.opt;
+    int label=o.on[Contrast]?0xffffff:0xdde5ee;
+    auto tr=[&](const char*cn,const char*en){return o.english?en:cn;};
+    // 自动刷新间隔：1/5/15/30 分钟/手动
+    const int choices[5]={1,5,15,30,0};
+    int interval=s.refreshInterval;
+    int idx=0;
+    for(int i=0;i<5;i++)if(choices[i]==interval){idx=i;break;}
+    float t=idx/4.f;
+    float x=TrackX+TrackW*t;
+    b.text(579,292,tr("自动刷新间隔","Auto refresh"),15,label);
+    b.box(TrackX,290.4f,TrackW,3.2f,0x718ec7,.61f,1.6f);
+    if(t>0)b.box(TrackX,290.4f,TrackW*t,3.2f,0xf4c373,1,1.6f);
+    halo(b.d,b.p(x,292),b.scale*15,0xf7c368,b.alpha*.52f);
+    b.dot(x,292,s.slider==4?7.8f:5.8f,0xffe9a9);
+    char text[40];
+    if(interval<=0)std::snprintf(text,sizeof(text),"%s",tr("手动","Manual"));
+    else std::snprintf(text,sizeof(text),"%d%s",interval,tr(" 分钟"," min"));
+    b.text(989,292,text,13,0xffdf99,1,1,70);
+    // 浮窗透明度 30%~100%
+    float opacity=std::clamp(s.overlayOpacity,0.3f,1.f);
+    t=(opacity-0.3f)/0.7f;
+    x=TrackX+TrackW*t;
+    b.text(579,324,tr("浮窗透明度","Overlay opacity"),15,label);
+    b.box(TrackX,322.4f,TrackW,3.2f,0x718ec7,.61f,1.6f);
+    if(t>0)b.box(TrackX,322.4f,TrackW*t,3.2f,0xf4c373,1,1.6f);
+    halo(b.d,b.p(x,324),b.scale*15,0xf7c368,b.alpha*.52f);
+    b.dot(x,324,s.slider==5?7.8f:5.8f,0xffe9a9);
+    std::snprintf(text,sizeof(text),"%d%%",int(opacity*100+.5f));
+    b.text(989,324,text,13,0xffdf99,1,1);
+    // 四个开关项
+    struct Row{float y;const char*cn;const char*en;bool on;int id;};
+    const Row rows[4]={
+        {352,tr("开机自动启动","Start on boot"),nullptr,s.bootAutoStart,150},
+        {382,tr("防止截屏","Prevent screenshots"),nullptr,s.preventScreenshot,151},
+        {412,tr("开场动画","Intro animation"),nullptr,s.introAnimation,152},
+        {442,tr("低额度提醒","Low quota alerts"),nullptr,s.alertEnabled,153},
+    };
+    for(int i=0;i<4;i++){
+        const Row& row=rows[i];
+        if(s.held==row.id)b.box(568,row.y-14,424,28,0xfce599,.14f,12);
+        b.text(586,row.y,row.cn,15,label);
+        b.toggle(966,row.y,row.on?1.f:0.f);
+        if(i<3)b.line(577,row.y+15,982,row.y+15,0x92c5ff,.7f,.21f);
+    }
+}
+// 我方新增：第 5 个内容页 —— 账号管理列表与添加入口。
+void paintAccountPage(Panel&b,State&s,const quota::UiState&ui){
+    const Options&o=s.opt;
+    int label=o.on[Contrast]?0xffffff:0xdde5ee;
+    auto tr=[&](const char*cn,const char*en){return o.english?en:cn;};
+    b.text(GridX+4,288,tr("账号管理","Accounts"),18,label,.96f,0,200);
+    if(s.held==160)b.box(AddBtnX,AddBtnY,AddBtnW,AddBtnH,0xfce599,.16f,12);
+    b.rect(AddBtnX,AddBtnY,AddBtnW,AddBtnH,0x779fca,.62f,12,1);
+    b.text(AddBtnX+AddBtnW*.5f,AddBtnY+AddBtnH*.5f,tr("+ 添加账号","+ Add account"),12,0xffdf99,1,.5f,AddBtnW-10);
+    int count=std::min<int>(static_cast<int>(ui.accounts.size()),5);
+    if(count==0){
+        b.text((GridX+997)*.5f,380,tr("暂无账号，点击右上角添加","No accounts yet"),14,0xa9bdd8,.85f,.5f,360);
+    } else {
+        constexpr int statusColor[4]={0x5fe3c2,0xffb84d,0xff6b8a,0x8a94a6};
+        for(int i=0;i<count;i++){
+            const quota::UiAccount& acc=ui.accounts[i];
+            float y=312+i*32;
+            int id=161+i;
+            if(s.held==id)b.box(574,y-14,416,28,0xfce599,.14f,12);
+            int col=statusColor[std::clamp(acc.status,0,3)];
+            halo(b.d,b.p(586,y),b.scale*8,col,.26f*b.alpha);
+            b.dot(586,y,3.2f,col);
+            b.text(600,y,acc.platform.c_str(),12,label,.94f,0,68);
+            b.text(672,y,acc.alias.c_str(),14,label,.96f,0,120);
+            b.text(978,y,acc.primaryValue.c_str(),13,0xffdf99,1,0,140);
+        }
+    }
+    b.text(GridX+4,468,tr("点击账号可编辑/删除/启停/排序","Tap an account to edit/delete/enable/sort"),10,0xa9bdd8,.72f,0,420);
 }
 void paintPage(Panel&b,State&s,const quota::UiState* ui){
     Options&o=s.opt;
@@ -540,7 +650,9 @@ void paintPage(Panel&b,State&s,const quota::UiState* ui){
         b.text(x,394,tr(swatch[i]),18,sel?0xffe1a4:label,1,.5f);
         if(sel)b.box(x-9,415,18,2,0xffdd95,1,1);
     }
-    if(s.page==3){
+    if(s.page==3&&ui){
+        paintSettings(b,s,*ui);
+    } else if(s.page==3){
         constexpr Label items[]={{"锁定面板位置","Lock position"},{"英文界面","English interface"},{"面板居中","Center panel"},{"恢复默认设置","Restore defaults"}};
         for(int i=0;i<4;i++){
             float y=300+40.f*i;row(570,y,422,i+70);
@@ -549,6 +661,9 @@ void paintPage(Panel&b,State&s,const quota::UiState* ui){
             else {b.line(963,y-5,969,y,0xffd58a,1.8f);b.line(969,y,963,y+5,0xffd58a,1.8f);}
             if(i!=3)b.line(577,y+20,982,y+20,0x92c5ff,.7f,.21f);
         }
+    }
+    if(s.page==4&&ui){
+        paintAccountPage(b,s,*ui);
     }
 }
 } // namespace
@@ -569,6 +684,20 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
     auto emit=[&](quota::UiEventType type,const char* target,double value){
         if(onEvent)onEvent(user,static_cast<int>(type),target,value);
     };
+    // 同步设置页本地状态（拖动中不覆盖，松手后由 Kotlin 回写 UiState）
+    if(ui&&ui->settings.present){
+        if(!s.settingsLoaded){
+            s.refreshInterval=float(ui->settings.refreshIntervalMinutes);
+            s.overlayOpacity=float(ui->settings.overlayOpacity);
+            s.alertThreshold=float(ui->settings.alertThresholdPercent);
+            s.bootAutoStart=ui->settings.bootAutoStart;
+            s.preventScreenshot=ui->settings.preventScreenshot;
+            s.introAnimation=ui->settings.introAnimation;
+            s.alertEnabled=ui->settings.alertEnabled;
+            s.settingsLoaded=true;
+        }
+    }
+    if(!s.introAnimation)s.enter=1.f;
     float dt=std::clamp(io.DeltaTime,.0001f,.0667f);
     if(!s.initialized){
         s.initialized=true;s.tab[s.page]=1;
@@ -602,9 +731,23 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
         s.held=locate(local,s.page,s.closed);
         s.press=mouse;s.anchor={s.dx,s.dy};s.wave=mouse;s.pulse=0;
         if(s.held>=50&&s.held<=53)s.slider=s.held-50;
+        if(s.held==140)s.slider=4;
+        if(s.held==141)s.slider=5;
+        if(s.held==130)s.slider=6;
         for(auto&q:s.trail)q=mouse;
     }
-    if(down&&s.slider>=0)*value(o,s.slider)=sat((local.x-TrackX)/TrackW);
+    if(down&&s.slider>=0&&s.slider<=3)*value(o,s.slider)=sat((local.x-TrackX)/TrackW);
+    if(down&&s.slider>=4){
+        float t=sat((local.x-TrackX)/TrackW);
+        if(s.slider==4){
+            const int choices[5]={1,5,15,30,0};
+            s.refreshInterval=float(choices[std::clamp(int(t*4+.5f),0,4)]);
+        } else if(s.slider==5){
+            s.overlayOpacity=0.3f+0.7f*t;
+        } else if(s.slider==6){
+            s.alertThreshold=50.f*t;
+        }
+    }
     if(down&&(s.held==100||s.held==90)&&!o.fixed&&len(mouse,s.press)>fit*5)s.drag=true;
     if(s.drag&&down){
         s.dx=std::clamp(s.anchor.x+mouse.x-s.press.x,lo.x,hi.x);
@@ -612,8 +755,16 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
     }
     if(IsMouseReleased(0)){
         if(s.slider>=0){
-            char target[8];std::snprintf(target,sizeof(target),"%d",s.slider);
-            emit(quota::UiEventType::SliderChanged,target,*value(o,s.slider));
+            if(s.slider<=3){
+                char target[8];std::snprintf(target,sizeof(target),"%d",s.slider);
+                emit(quota::UiEventType::SliderChanged,target,*value(o,s.slider));
+            } else if(s.slider==4){
+                emit(quota::UiEventType::SettingsChanged,"refreshInterval",s.refreshInterval);
+            } else if(s.slider==5){
+                emit(quota::UiEventType::SettingsChanged,"overlayOpacity",s.overlayOpacity);
+            } else if(s.slider==6){
+                emit(quota::UiEventType::SettingsChanged,"alertThreshold",s.alertThreshold);
+            }
         } else if(!s.drag&&s.held>=0&&len(mouse,s.press)<=fit*16){
             const int id=s.held;
             if(ui&&s.page==0&&id>=30&&id<30+EffectCount){
@@ -628,6 +779,12 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
                     emit(quota::UiEventType::OpenConsoleRequested,ui->detail.consoleUrl.c_str(),0);
             } else if(ui&&s.page==2&&(id==120||id==121)){
                 emit(quota::UiEventType::HistoryRangeChanged,nullptr,id==120?7:30);
+            } else if(ui&&s.page==4&&id==160){
+                emit(quota::UiEventType::AccountAddRequested,nullptr,0);
+            } else if(ui&&s.page==4&&id>=161&&id<166){
+                const int index=id-161;
+                if(index<static_cast<int>(ui->accounts.size()))
+                    emit(quota::UiEventType::AccountManageRequested,ui->accounts[index].id.c_str(),index);
             } else {
                 int previousPage=s.page;
                 bool previousEnglish=o.english;
@@ -643,7 +800,10 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
                 if(id==23)emit(quota::UiEventType::OverlayHideRequested,nullptr,s.closed?1:0);
                 if(id==70)emit(quota::UiEventType::ToggleChanged,"lockPosition",s.opt.fixed?1:0);
                 if(id==73)emit(quota::UiEventType::ResetRequested,nullptr,0);
-                if(id==14)emit(quota::UiEventType::AccountManageRequested,nullptr,0);
+                if(id==150)emit(quota::UiEventType::SettingsChanged,"bootAutoStart",s.bootAutoStart?1:0);
+                if(id==151)emit(quota::UiEventType::SettingsChanged,"preventScreenshot",s.preventScreenshot?1:0);
+                if(id==152)emit(quota::UiEventType::SettingsChanged,"introAnimation",s.introAnimation?1:0);
+                if(id==153)emit(quota::UiEventType::SettingsChanged,"alertEnabled",s.alertEnabled?1:0);
                 if(id==24){
                     const char* target=(ui&&s.page!=0)?ui->selectedAccountId.c_str():"";
                     emit(quota::UiEventType::RefreshRequested,target,0);
@@ -702,10 +862,9 @@ void Draw(State&s,const Resources&res,bool backdrop,const quota::UiState* ui,
         b.alpha=ease*smooth((s.enter-.34f)/.66f);
         for(int i=0;i<5;i++){
             float x=nav[i].x,y=nav[i].y;
-            float t=s.zoom;
-            if(i<4){s.tab[i]=follow(s.tab[i],float(s.page==i),19,dt);t=s.tab[i];}
-            if(i<4&&t>.005f)b.orbit(x,y,t,s.time);
-            if(i==4&&t>.05f)b.ring(x,y,14,0xffda87,t,1.2f);
+            s.tab[i]=follow(s.tab[i],float(s.page==i),19,dt);
+            float t=s.tab[i];
+            if(t>.005f)b.orbit(x,y,t,s.time);
             if(s.held==10+i)b.dot(x,y,17,0xffffff,.12f);
             b.icon(i,x,y,t>.5f?0xffe59c:0xb9c8df,1.02f);
         }

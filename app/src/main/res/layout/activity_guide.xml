@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_app"
+    android:paddingStart="20dp"
+    android:paddingTop="48dp"
+    android:paddingEnd="20dp"
+    android:paddingBottom="24dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="欢迎使用星额浮窗"
+            android:textColor="#F7E8C6"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="三步完成权限设置，即可在任意应用上方全屏查看 AI 平台额度。"
+            android:textColor="#9FB4CF"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/guideOverlayStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:textColor="#F7E8C6"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="悬浮窗权限：允许“显示在其他应用上层”，用于全屏悬浮面板与悬浮球。"
+            android:textColor="#9FB4CF"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnGuideOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#E2B45E"
+            android:text="去开启悬浮窗权限"
+            android:textColor="#101A2E" />
+
+        <TextView
+            android:id="@+id/guideNotifyStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:textColor="#F7E8C6"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btnGuideNotify"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#243B66"
+            android:text="去开启通知权限"
+            android:textColor="#F7E8C6" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="ColorOS 保活（一加/OPPO）"
+            android:textColor="#F7E8C6"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:lineSpacingExtra="3dp"
+            android:text="1. 设置 → 电池 → 应用耗电管理 → 星额浮窗：允许后台活动、允许自启动\n2. 最近任务卡片长按星额浮窗 → 锁定\n3. 允许悬浮窗权限、关闭电池优化"
+            android:textColor="#9FB4CF"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnGuideKeepAlive"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#243B66"
+            android:text="打开应用详情设置"
+            android:textColor="#F7E8C6" />
+
+        <Button
+            android:id="@+id/btnGuideDone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:backgroundTint="#E2B45E"
+            android:minHeight="48dp"
+            android:text="完成，开始使用"
+            android:textColor="#101A2E" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:text="未授权时应用仍可正常使用，悬浮窗等能力会自动降级。"
+            android:textColor="#6F86A8"
+            android:textSize="11sp" />
+    </LinearLayout>
+</ScrollView>

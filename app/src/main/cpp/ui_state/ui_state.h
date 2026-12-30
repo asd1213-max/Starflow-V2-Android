@@ -70,6 +70,18 @@ struct UiHistory {
     double estimatedDaysRemaining = 0;
 };
 
+// 悬浮面板设置页数据（Kotlin DataStore 推送，原生只渲染并上报修改事件）。
+struct UiSettings {
+    bool present = false;
+    int refreshIntervalMinutes = 5;
+    double alertThresholdPercent = 15;
+    bool alertEnabled = true;
+    double overlayOpacity = 1.0;
+    bool bootAutoStart = false;
+    bool preventScreenshot = false;
+    bool introAnimation = true;
+};
+
 // Kotlin 业务层推给原生层的不可变视图快照。
 struct UiState {
     uint64_t revision = 0;
@@ -79,6 +91,7 @@ struct UiState {
     std::vector<UiAccount> accounts;
     UiDetail detail;
     UiHistory history;
+    UiSettings settings;
 };
 
 // 原生层 → Kotlin 的事件类型（JSON 中映射为稳定字符串名）。
@@ -99,6 +112,7 @@ enum class UiEventType : int {
     AccountManageRequested = 13,
     OpenConsoleRequested = 14,
     HistoryRangeChanged = 15,
+    AccountAddRequested = 16,
 };
 
 // 事件负载：type + 可选的控件/账号标识 + 数值 + 文本（后续输入回填预留）。

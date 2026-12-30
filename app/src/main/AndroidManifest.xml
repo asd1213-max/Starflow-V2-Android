@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <!-- 我方修改：应用名改为「星额浮窗」（原「星流 · Starflow」），其余保持上游原样 -->
     <!-- 阶段③修改：新增 Application（手动 DI 容器）；阶段⑤起 MainActivity 为正常中文 Activity，
@@ -31,5 +32,17 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="AI 平台额度悬浮窗，在其他应用上方显示余额面板" />
         </service>
+        <activity
+            android:name=".GuideActivity"
+            android:exported="false"
+            android:label="权限引导" />
+        <receiver
+            android:name=".receiver.BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

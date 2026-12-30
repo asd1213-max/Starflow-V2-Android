@@ -7,4 +7,5 @@ local.properties
 *.jks
 *.p12
 *.keystore
+keystore.properties
 *.iml

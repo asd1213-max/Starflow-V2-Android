@@ -1,5 +1,15 @@
 # 变更记录
 
+## 成品轮（2026-12-30）
+
+- **全屏横屏浮窗**：`OverlayStateMachine`（BALL/EXPANDING/FULL_PANEL/COLLAPSING）+ `OverlayService` 全屏 `TYPE_APPLICATION_OVERLAY` 窗口（`screenOrientation=LANDSCAPE`、`FLAG_LAYOUT_IN_SCREEN|NO_LIMITS`、挖孔模式、沉浸系统栏、返回键/手势收起、原生 fold 动画收起）；悬浮球支持拖动/贴边/位置记忆/长按菜单；静止仅悬浮球、零渲染；锁屏自动收起；通知栏“恢复悬浮球/关闭悬浮窗”。
+- **五页全部落位**：总览/详情/历史与告警阈值/刷新与浮窗设置（刷新间隔、透明度、开机自启、防截屏、开场动画、低额度提醒）/账号管理列表与添加编辑入口。
+- **平台适配器补齐**：智谱 GLM Coding Plan（原始 Key、非官方标注、5h/周 Prompt 池与 MCP 月额度、重置时间）、Moonshot/Kimi、硅基流动、OpenRouter；全部配脱敏 fixtures 与单测（成功/401/429/畸形）。
+- **刷新与告警**：前台服务定时刷新 + 失败指数退避；WorkManager 周期兜底（15 分钟、失败重试）；低额度系统通知（每账号阈值 + 30 分钟冷却）；开机自启接收器。
+- **引导页**：首次启动权限引导（悬浮窗/通知/ColorOS 保活步骤与状态）。
+- **工程化**：Gradle Wrapper（腾讯镜像分发）、Release 签名模板、`assembleRelease` 验证通过、README/PROVIDER_GUIDE/架构/上游清单更新。
+- 界面默认中文；修复 targetSdk 35 状态栏遮挡。
+
 ## 阶段⑤（2026-12-30）
 
 - 主界面改为常规中文安卓界面（标准 `Activity` + 卡片列表/工具栏/详情与历史对话框），不再以全屏星流面板作为启动页；默认语言改为中文（`Options.english=false`）。

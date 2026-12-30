@@ -94,6 +94,18 @@ private data class UiStateDto(
     val accounts: List<UiAccountDto>,
     val detail: UiDetailDto? = null,
     val history: UiHistoryDto? = null,
+    val settings: UiSettingsDto? = null,
+)
+
+@Serializable
+private data class UiSettingsDto(
+    val refreshIntervalMinutes: Int = 5,
+    val alertThresholdPercent: Double = 15.0,
+    val alertEnabled: Boolean = true,
+    val overlayOpacity: Double = 1.0,
+    val bootAutoStart: Boolean = false,
+    val preventScreenshot: Boolean = false,
+    val introAnimation: Boolean = true,
 )
 
 // 阶段④：账号卡片/详情/历史全部来自 Room 快照与历史表；渲染线程只读 JSON 快照。
@@ -132,17 +144,18 @@ class UiStatePublisher(
         }
     }
 
-    suspend fun refresh(targetAccountId: String?) {
+    suspend fun refresh(targetAccountId: String?): Boolean {
         mutex.withLock {
             refreshing = true
             publishLocked()
         }
+        var success = false
         try {
-            withContext(Dispatchers.IO) {
+            success = withContext(Dispatchers.IO) {
                 if (targetAccountId != null) {
-                    quota.refresh(targetAccountId)
+                    quota.refresh(targetAccountId).isSuccess
                 } else {
-                    quota.refreshAll()
+                    quota.refreshAll().all { it.second.isSuccess }
                 }
             }
         } finally {
@@ -151,11 +164,13 @@ class UiStatePublisher(
                 publishLocked()
             }
         }
+        return success
     }
 
     private suspend fun publishLocked() {
         val accountList = accounts.listAccounts()
-        val threshold = settings.settings.first().alertThresholdPercent
+        val appSettings = settings.settings.first()
+        val threshold = appSettings.alertThresholdPercent
         if (selectedAccountId == null || accountList.none { it.id == selectedAccountId }) {
             selectedAccountId = accountList.firstOrNull()?.id
         }
@@ -187,6 +202,15 @@ class UiStatePublisher(
             accounts = cards,
             detail = detail,
             history = history,
+            settings = UiSettingsDto(
+                refreshIntervalMinutes = appSettings.refreshIntervalMinutes,
+                alertThresholdPercent = appSettings.alertThresholdPercent.toDouble(),
+                alertEnabled = appSettings.alertEnabled,
+                overlayOpacity = appSettings.overlayOpacity.toDouble(),
+                bootAutoStart = appSettings.bootAutoStart,
+                preventScreenshot = appSettings.preventScreenshot,
+                introAnimation = appSettings.introAnimation,
+            ),
         )
         try {
             NativeBridge.nativeSetUiState(json.encodeToString(dto))

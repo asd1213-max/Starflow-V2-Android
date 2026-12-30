@@ -41,8 +41,12 @@ struct State {
     Options opt;
     int page=0, held=-1, slider=-1;
     bool closed=false, drag=false, initialized=false;
+    // 我方新增：设置页本地状态（由 UiState.settings 同步，拖动/切换时即时预览并上报）
+    float refreshInterval=5, overlayOpacity=1.f, alertThreshold=15.f;
+    bool bootAutoStart=false, preventScreenshot=false, introAnimation=true, alertEnabled=true;
+    bool settingsLoaded=false;
     float tiltX=0, tiltY=0, dx=0, dy=0, enter=0, fade=1, theme=0, dark=0, zoom=0;
-    float pulse=1, time=0, phase=0, fold=0, pos[EffectCount]={}, tab[4]={};
+    float pulse=1, time=0, phase=0, fold=0, pos[EffectCount]={}, tab[5]={};
     ImVec2 press, last, anchor, wave, trail[14]={};
     void Cancel(){ held=slider=-1; drag=false; }
 };

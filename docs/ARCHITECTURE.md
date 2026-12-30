@@ -234,3 +234,58 @@ object NativeBridge {
 - `build-native.ps1` 已同步新目录结构，但本机为 Linux 无 PowerShell，尚未实际执行验证。
 - 阶段③/④的真实 Key 端到端（Keystore 保存 + 刷新成功）尚未用真实账号验证；401 测活错误链路已实测，阶段④的详情/历史界面用未加密测试数据验证。
 - 悬浮窗面板尺寸当前按主屏宽度 94% 计算（竖屏约 1015x507px）；悬浮球坐标使用 `displayMetrics`，在部分异形屏/分屏下可能需要改用窗口度量。长按菜单在部分系统上可能受悬浮窗对话框限制，已加异常保护。
+
+## 8. 成品轮：全屏横屏悬浮窗与剩余功能
+
+### 8.1 悬浮窗状态机（`overlay/OverlayStateMachine.kt`）
+
+```
+BALL -> EXPANDING -> FULL_PANEL -> COLLAPSING -> BALL
+```
+
+- 状态转换只在状态机中发生，`OverlayService` 作为 Listener 执行唯一的窗口参数修改点；转换期间屏蔽重复点击，收起可打断展开动画。
+- `BALL`：仅一个 `TYPE_APPLICATION_OVERLAY` 悬浮球窗口（56dp 星章图标，可拖动、贴边吸附、位置存 `overlay_prefs`、长按菜单：锁定/隐藏 10 分钟/关闭）；不创建 GL 线程，零渲染开销。
+- `EXPANDING/FULL_PANEL`：移除悬浮球，创建全屏 `MATCH_PARENT` overlay 窗口 + `SurfaceView`（`OverlayPanelView`）：
+  - `screenOrientation = SCREEN_ORIENTATION_LANDSCAPE`；
+  - `FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS`；`layoutInDisplayCutoutMode`（API30+ ALWAYS / API28+ SHORT_EDGES）；
+  - 可聚焦窗口，`OverlayPanelView.dispatchKeyEvent` 拦截 `KEYCODE_BACK` → 状态机收起；
+  - `WindowInsetsController`（API30+）或 legacy flags 隐藏状态栏/导航栏，`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` 保留边缘呼出；
+  - 平移/旋转后由 `SurfaceHolder.Callback.surfaceChanged` 调用 `NativeOverlay.nativeResize` 更新 ImGui `DisplaySize` 与 `glViewport`。
+- `COLLAPSING`：`OverlayRenderThread.requestCollapse` → `NativeOverlay.nativeSetClosed(true)` 复用上游 `State.fold` 时间轴；`NativeOverlay.nativeFoldDone()` 判定动画结束（900ms 兜底超时）→ 移除面板窗口并恢复原位置悬浮球。
+- 异常恢复：`ACTION_SCREEN_OFF` 立即收回悬浮球并释放 GL 线程；`onConfigurationChanged` 重新计算屏幕度量并夹紧悬浮球；服务 `START_STICKY`，通知栏提供“恢复悬浮球/关闭悬浮窗”。
+
+### 8.2 全屏后的数据与渲染
+
+- 悬浮窗原生渲染使用不透明全屏墙面背景（原 `Starflow` 完整 UI），`RenderCore` 每次 `surfaceCreated` 初始化 EGL/ImGui/资源；`surfaceDestroyed` 销毁，不保留泄漏纹理。
+- 触摸事件由 `SurfaceView` 的本地坐标经 `OverlayRenderThread.touch` 传给原生 `RenderCore::onTouch`；ImGui `DisplaySize` 与窗口/表面尺寸一致，因此月牙五页、顶部四按钮、开关、滑条、卡片热区均按同一坐标系命中。
+- `UiState` 在每帧由渲染线程以 `shared_ptr` 读取最新快照；Kotlin 每次刷新/设置变更/选账号/切历史区间都会重新推送 JSON。
+
+### 8.3 五页与设置
+
+- 月牙导航改为 5 个页面：0 总览、1 平台详情、2 历史与告警、3 刷新与浮窗设置、4 账号管理（`State.tab[5]`；第 5 项不再缩放）。
+- 设置项存 DataStore，经 `UiState.settings` 推给原生；设置页滑条/开关产生 `settings_changed` 事件由 `OverlayService` 消费并写回：刷新间隔（1/5/15/30 分钟/手动）、悬浮窗透明度（0.3~1.0 应用窗口 alpha）、开机自启（`BootReceiver`）、防截屏（`FLAG_SECURE`）、开场动画（`UiState.settings.introAnimation` 为 false 时原生跳过开窗动画）、低额度提醒开关。
+- 历史页含近 7/30 天曲线、日均消耗/预计可用天数（跨度不足 1 天时明确提示数据不足）和告警阈值滑条（0~50%）。
+- 账号管理页列出账号（最多 5 个可见）并提供添加入口；点击账号/添加会先收起面板，再打开主界面并弹出对应原生对话框，保证对话框不被全屏悬浮窗遮挡且可正常输入。
+
+### 8.4 平台适配器
+
+- `QuotaProvider` 契约 + `ProviderRegistry`；新增智谱 GLM（原始 Key、Coding Plan 监控端点、5h/周 Prompt 池 + MCP 月额度）、Moonshot/Kimi、硅基流动、OpenRouter；所有适配器使用 `safeCall` 统一超时/断网/解析错误，HTTP 状态统一映射。
+- 智谱非官方端点已在 `definition.trust=COMMUNITY` 与 `dataSourceNote` 标注“非官方，可能变更”；未识别的额度项隐藏，不用数组下标兜底。
+
+### 8.5 刷新、告警与后台
+
+- `OverlayService` 前台期间每 15s 检查一次是否需要刷新：达到设置间隔（或指数退避后的间隔，上限 1h）且数据过期时调用 `UiStatePublisher.refresh(null)`；失败递增失败计数，成功清零。
+- `RefreshWorker`（WorkManager）每 15 分钟联网兜底刷新，失败 `Result.retry()`（指数退避）；`QuotaApp.onCreate` 入队唯一周期任务。
+- `QuotaAlerts.checkAndNotify`：按每账号阈值或全局阈值判断窗口剩余百分比/零余额，冷却 30 分钟，使用通知渠道“额度告警”发送系统通知；未授权通知时静默降级。
+- 主界面与悬浮窗都展示刷新失败原因（卡片/详情/原生详情页），不是只弹 Toast。
+
+### 8.6 本轮验证说明
+
+- 已在本机通过：`./gradlew assembleDebug`、`./gradlew testDebugUnitTest`、`./gradlew assembleRelease`（未配置 keystore 时为 unsigned APK）。
+- 已在模拟器（API 36/Android 16 镜像）验证：
+  - 中文常规主界面、首次引导页、悬浮球出现与点击展开；
+  - 点击悬浮球后系统旋转到 `ROTATION_90`，`TYPE_APPLICATION_OVERLAY` 窗口以 `SCREEN_ORIENTATION_LANDSCAPE` 全屏横屏覆盖（画面完整、无拉伸、中文显示正常）；
+  - 月牙导航第 4/5 页（设置/账号管理）热区点击命中；点击右上角收起按钮或按返回键后播放原生 fold 收起动画，旋转回 `ROTATION_0`，悬浮球恢复到原位置；
+  - 在桌面（Launcher）上方展开/收起，`topResumedActivity` 始终为 Launcher，未切任务、未进最近任务列表；
+  - 修复横屏 SurfaceView 首次缓冲尺寸不匹配与 `SurfaceView` 被窗口背景遮挡导致的瞬时黑屏。
+- 真机（一加 Ace 6 / ColorOS，Android 17）：已安装 APK 并确认主界面/引导页显示；悬浮窗权限已由用户授权；全屏横屏覆盖与返回键收起尚未在真机手动复测（测试时手机被占用），如 ColorOS 忽略 overlay 的 `screenOrientation` 需切换透明 Activity 备选方案。

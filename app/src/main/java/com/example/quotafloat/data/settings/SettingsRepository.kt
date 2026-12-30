@@ -22,6 +22,10 @@ class SettingsRepository(private val context: Context) {
             alertThresholdPercent = prefs[Keys.alertThresholdPercent] ?: 15f,
             english = prefs[Keys.english] ?: true,
             palette = prefs[Keys.palette] ?: 0,
+            overlayOpacity = prefs[Keys.overlayOpacity] ?: 1f,
+            bootAutoStart = prefs[Keys.bootAutoStart] ?: false,
+            preventScreenshot = prefs[Keys.preventScreenshot] ?: false,
+            introAnimation = prefs[Keys.introAnimation] ?: true,
         )
     }
 
@@ -45,11 +49,31 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.palette] = palette }
     }
 
+    suspend fun setOverlayOpacity(opacity: Float) {
+        context.settingsDataStore.edit { it[Keys.overlayOpacity] = opacity.coerceIn(0.3f, 1f) }
+    }
+
+    suspend fun setBootAutoStart(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.bootAutoStart] = enabled }
+    }
+
+    suspend fun setPreventScreenshot(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.preventScreenshot] = enabled }
+    }
+
+    suspend fun setIntroAnimation(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.introAnimation] = enabled }
+    }
+
     private object Keys {
         val refreshIntervalMinutes = intPreferencesKey("refresh_interval_minutes")
         val alertEnabled = booleanPreferencesKey("alert_enabled")
         val alertThresholdPercent = floatPreferencesKey("alert_threshold_percent")
         val english = booleanPreferencesKey("english")
         val palette = intPreferencesKey("palette")
+        val overlayOpacity = floatPreferencesKey("overlay_opacity")
+        val bootAutoStart = booleanPreferencesKey("boot_auto_start")
+        val preventScreenshot = booleanPreferencesKey("prevent_screenshot")
+        val introAnimation = booleanPreferencesKey("intro_animation")
     }
 }

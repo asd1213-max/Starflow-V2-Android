@@ -71,7 +71,6 @@ Java_com_example_quotafloat_bridge_NativeOverlay_nativeInit(JNIEnv* env, jobject
     }
     quota::AppState& state = quota::AppState::instance();
     auto* core = new quota::RenderCore(state.uiState, state.events);
-    core->setTransparentBackground(true);
     if (!core->init(window, assets)) {
         core->destroy();
         delete core;
@@ -122,6 +121,18 @@ Java_com_example_quotafloat_bridge_NativeOverlay_nativeDestroy(JNIEnv*, jobject,
     }
     if (h->window) ANativeWindow_release(h->window);
     delete h;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_quotafloat_bridge_NativeOverlay_nativeSetClosed(JNIEnv*, jobject, jlong handle, jboolean closed) {
+    auto* h = reinterpret_cast<OverlayHandle*>(handle);
+    if (h && h->core) h->core->setPanelClosed(closed == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_quotafloat_bridge_NativeOverlay_nativeFoldDone(JNIEnv*, jobject, jlong handle) {
+    auto* h = reinterpret_cast<OverlayHandle*>(handle);
+    return (h && h->core && h->core->panelFoldDone()) ? JNI_TRUE : JNI_FALSE;
 }
 
 } // extern "C"
